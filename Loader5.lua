@@ -250,6 +250,22 @@ end
 
 local SetClipboard = setclipboard or toclipboard or (Clipboard and Clipboard.set)
 
+local function DetectExecutor()
+	local Getters = { identifyexecutor or false, getexecutorname or false }
+	for _, Getter in ipairs(Getters) do
+		if type(Getter) == "function" then
+			local Ok, Name, Version = pcall(Getter)
+			if Ok and type(Name) == "string" and Name ~= "" then
+				if type(Version) ~= "string" or Version == "" then
+					Version = nil
+				end
+				return Name, Version
+			end
+		end
+	end
+	return "Unknown executor", nil
+end
+
 local Defaults = {
 	Title = "Umbrella",
 	Invite = "discord.gg/umbrella",
@@ -261,7 +277,6 @@ local Defaults = {
 	KeyExpires = "29 days",
 	LastLogin = "Today",
 	License = "UMB-A1B2-C3D4-7F3A",
-	HWIDResets = 2,
 	Games = {},
 	Changelog = {},
 	Sessions = {},
@@ -274,7 +289,6 @@ local Defaults = {
 	Intro = true,
 	IntroDuration = 1.2,
 	OnLoad = nil,
-	OnResetHWID = nil,
 	OnPreferenceChanged = nil,
 }
 
@@ -309,6 +323,8 @@ function Loader.new(Config)
 	self.Pages = {}
 	self.Tabs = {}
 	self.Drag = { Active = false }
+	local ExecutorName, ExecutorVersion = DetectExecutor()
+	self.Executor = { Name = ExecutorName, Version = ExecutorVersion }
 	self.Locked = Config.PolSec ~= nil
 	self.Key = Config.License
 	if self.Locked then
@@ -1439,14 +1455,23 @@ function Loader:_BuildAccountPage()
 	AccountStats.LastLogin = StatColumn(Stats, "Last login", Config.LastLogin, 7, 70)
 	self.AccountStats = AccountStats
 
-	self:_BuildActionButton(Info, "Unload", Vector2.new(1, 1), UDim2.new(1, 0, 1, -3), function()
-		self:Unload()
-	end)
+	local Links = {}
 	if Config.PolSec then
-		self:_BuildActionButton(Info, "Unload key", Vector2.new(1, 1), UDim2.new(1, -92, 1, -3), function()
-			self:UnloadKey()
-		end)
+		Links[#Links + 1] = {
+			Text = "Unload key",
+			Callback = function()
+				self:UnloadKey()
+			end,
+		}
 	end
+	Links[#Links + 1] = {
+		Text = "Unload",
+		Strong = true,
+		Callback = function()
+			self:Unload()
+		end,
+	}
+	self:_BuildLinks(Info, Links, Vector2.new(1, 0), UDim2.fromScale(1, 0))
 
 	local Body = Create("Frame", {
 		Name = "Body",
@@ -1590,83 +1615,35 @@ function Loader:_BuildAccountPage()
 
 	local ExecutorY = 14 + #Config.Preferences * 26 + 12
 	Caption({ Parent = Right, Position = UDim2.fromOffset(0, ExecutorY), Size = UDim2.new(1, 0, 0, 12), Text = "EXECUTOR" })
-	local Hwid = Create("Frame", {
-		Name = "HWID",
+	local Executor = Create("Frame", {
+		Name = "Executor",
 		Parent = Right,
 		Position = UDim2.fromOffset(0, ExecutorY + 18),
 		Size = UDim2.new(1, 0, 0, 30),
 		BackgroundColor3 = Theme.Inset,
 	}, { Corner(5), Stroke(Grey(34)) })
-	local HwidLabel = Text({
-		Name = "Value",
-		Parent = Hwid,
+	Text({
+		Name = "Name",
+		Parent = Executor,
 		Position = UDim2.fromOffset(11, 0),
-		Size = UDim2.new(1, -80, 1, 0),
-		RichText = true,
+		Size = UDim2.new(1, -110, 1, 0),
+		Text = self.Executor.Name,
 		TextSize = 10,
 		FontFace = Fonts.Bold,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	local Resets = Config.HWIDResets
-	local function PaintResets()
-		HwidLabel.Text = string.format("%d reset%s left", Resets, Resets == 1 and "" or "s") .. Dim("   executor linked")
-	end
-	PaintResets()
-	local Reset = Create("TextButton", {
-		Name = "Reset",
-		Parent = Hwid,
+	Text({
+		Name = "Version",
+		Parent = Executor,
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -11, 0, 0),
-		Size = UDim2.new(0, 70, 1, 0),
-		BackgroundTransparency = 1,
-		AutoButtonColor = false,
-		Text = "Reset",
+		Size = UDim2.new(0, 96, 1, 0),
+		Text = self.Executor.Version or "detected",
 		TextSize = 10,
-		FontFace = Fonts.Bold,
-		TextColor3 = Resets > 0 and Theme.White or Grey(90),
+		TextColor3 = Theme.Sub,
 		TextXAlignment = Enum.TextXAlignment.Right,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	self:_Connect(Reset.Activated, function()
-		if Resets <= 0 or self.Resetting then
-			return
-		end
-		local Callback = Config.OnResetHWID
-		if not Callback then
-			local Link = Config.Invite:find("^https?://") and Config.Invite or ("https://" .. Config.Invite)
-			if SetClipboard then
-				pcall(SetClipboard, Link)
-			end
-			self:Notify({
-				Title = "Reset in Discord",
-				Text = "Use the bot in our Discord to reset your HWID." .. (SetClipboard and " Invite copied." or ""),
-				Duration = 5,
-			})
-			return
-		end
-		self.Resetting = true
-		self:_Flash(Reset, "Resetting", "Reset", 30)
-		task.spawn(function()
-			local Ok, Result = pcall(Callback)
-			self.Resetting = false
-			if self.Destroyed then
-				return
-			end
-			if Ok then
-				Resets = type(Result) == "number" and Result or math.max(Resets - 1, 0)
-				PaintResets()
-				Reset.TextColor3 = Resets > 0 and Theme.White or Grey(90)
-				self:_Flash(Reset, "Done", "Reset", 1.4)
-				self:Notify({
-					Title = "Executor reset",
-					Text = string.format("%d reset%s left.", Resets, Resets == 1 and "" or "s"),
-					Type = "Success",
-				})
-			else
-				warn("[Umbrella] HWID reset failed:", Result)
-				self:_Flash(Reset, "Failed", "Reset", 1.4)
-				self:Notify({ Title = "Reset failed", Text = tostring(Result):sub(1, 140), Type = "Error" })
-			end
-		end)
-	end)
 end
 
 function Loader:_BuildFooter()
@@ -2407,7 +2384,7 @@ function Loader:_BuildKeyPage(Animate)
 		Parent = Page,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, -10),
-		Size = UDim2.fromOffset(300, 184),
+		Size = UDim2.fromOffset(300, 212),
 		BackgroundTransparency = 1,
 	})
 
@@ -2531,9 +2508,14 @@ function Loader:_BuildKeyPage(Animate)
 		TextColor3 = Grey(220),
 	})
 
-	self:_BuildActionButton(Page, "Unload", Vector2.new(1, 0), UDim2.new(1, -18, 0, 18), function()
-		self:Unload()
-	end)
+	self:_BuildLinks(Column, {
+		{
+			Text = "Unload",
+			Callback = function()
+				self:Unload()
+			end,
+		},
+	}, Vector2.new(0.5, 0), UDim2.fromOffset(150, 196))
 
 	self:_Connect(Input.Focused, function()
 		Tween(BoxStroke, Tweens.Fast, { Color = Grey(70) })
@@ -3045,34 +3027,52 @@ function Loader:Hide()
 	end)
 end
 
-function Loader:_BuildActionButton(Parent, Label, AnchorPoint, Position, Callback)
-	local Button = Create("TextButton", {
-		Name = Label,
+function Loader:_BuildLinks(Parent, Links, AnchorPoint, Position)
+	local Row = Create("Frame", {
+		Name = "Links",
 		Parent = Parent,
 		AnchorPoint = AnchorPoint,
 		Position = Position,
-		Size = UDim2.fromOffset(84, 26),
-		BackgroundColor3 = Theme.Inset,
-		AutoButtonColor = false,
-		Text = Label,
-		TextSize = 10,
-		FontFace = Fonts.Bold,
-		TextColor3 = Grey(200),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 16),
+		BackgroundTransparency = 1,
 		ZIndex = 3,
-	}, { Corner(5) })
-	local ButtonStroke = Stroke(Grey(40))
-	ButtonStroke.Parent = Button
+	}, { List(Enum.FillDirection.Horizontal, 10, nil, Enum.VerticalAlignment.Center) })
 
-	self:_Connect(Button.MouseEnter, function()
-		Tween(Button, Tweens.Fast, { TextColor3 = Theme.White, BackgroundColor3 = Grey(20) })
-		Tween(ButtonStroke, Tweens.Fast, { Color = Grey(70) })
-	end)
-	self:_Connect(Button.MouseLeave, function()
-		Tween(Button, Tweens.Fast, { TextColor3 = Grey(200), BackgroundColor3 = Theme.Inset })
-		Tween(ButtonStroke, Tweens.Fast, { Color = Grey(40) })
-	end)
-	self:_Connect(Button.Activated, Callback)
-	return Button
+	for Index, Link in ipairs(Links) do
+		if Index > 1 then
+			Create("Frame", {
+				Name = "Sep",
+				Parent = Row,
+				LayoutOrder = Index * 2 - 1,
+				Size = UDim2.fromOffset(1, 10),
+				BackgroundColor3 = Grey(44),
+				BorderSizePixel = 0,
+			})
+		end
+		local Idle = Link.Strong and Grey(220) or Grey(120)
+		local Button = Create("TextButton", {
+			Name = Link.Text,
+			Parent = Row,
+			LayoutOrder = Index * 2,
+			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 16),
+			BackgroundTransparency = 1,
+			AutoButtonColor = false,
+			Text = Link.Text,
+			TextSize = 10,
+			FontFace = Link.Strong and Fonts.Bold or Fonts.Medium,
+			TextColor3 = Idle,
+		})
+		self:_Connect(Button.MouseEnter, function()
+			Tween(Button, Tweens.Fast, { TextColor3 = Theme.White })
+		end)
+		self:_Connect(Button.MouseLeave, function()
+			Tween(Button, Tweens.Fast, { TextColor3 = Idle })
+		end)
+		self:_Connect(Button.Activated, Link.Callback)
+	end
+	return Row
 end
 
 function Loader:Unload()
