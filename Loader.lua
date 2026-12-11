@@ -247,7 +247,9 @@ local Defaults = {
 	Invite = "discord.gg/umbrella",
 	ToggleKey = Enum.KeyCode.RightShift,
 	Plan = "Lifetime",
-	MemberSince = "02 Mar 2026",
+	Executions = "0",
+	PolSec = nil,
+	KeyFile = "Umbrella/key.txt",
 	KeyExpires = "29 days",
 	LastLogin = "Today",
 	License = "UMB-A1B2-C3D4-7F3A",
@@ -299,11 +301,21 @@ function Loader.new(Config)
 	self.Pages = {}
 	self.Tabs = {}
 	self.Drag = { Active = false }
+	self.Locked = Config.PolSec ~= nil
+	self.Key = Config.License
+	if self.Locked then
+		self.Key = nil
+	end
 
 	self:_Build()
 	self:_BindInput()
 
 	_G.UmbrellaLoader = self
+	if self.Locked then
+		self:_PaintKey()
+		self:_BuildKeyPage()
+		self:_ResumeSavedKey()
+	end
 	if Config.Intro then
 		self:_PlayIntro()
 	else
@@ -543,7 +555,7 @@ function Loader:_BuildTopBar()
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	Text({
+	self.PlanLabel = Text({
 		Name = "Plan",
 		Parent = Account,
 		Position = UDim2.fromOffset(0, 14),
@@ -1291,6 +1303,9 @@ function Loader:_BuildCheckbox(Parent, Preference, Order)
 		Tween(BoxStroke, Tweens.Fast, { Transparency = Value and 1 or 0 })
 		Tween(CheckScale, Value and Tweens.Pop or Tweens.Fast, { Scale = Value and 1 or 0 })
 		Tween(Label, Tweens.Fast, { TextColor3 = Value and Theme.Text or Grey(122) })
+		if Preference.Id == "RememberKey" then
+			self:_StoreKey(Value and self.Key or nil)
+		end
 		local Callback = self.Config.OnPreferenceChanged
 		if Callback then
 			task.spawn(Callback, Preference.Id, Value)
@@ -1406,13 +1421,15 @@ function Loader:_BuildAccountPage()
 		BackgroundTransparency = 1,
 		ZIndex = 3,
 	}, { List(Enum.FillDirection.Horizontal, 16, nil, Enum.VerticalAlignment.Center) })
-	StatColumn(Stats, "Plan", Config.Plan, 1, 70)
+	local AccountStats = {}
+	AccountStats.Plan = StatColumn(Stats, "Plan", Config.Plan, 1, 70)
 	StatSeparator(Stats, 2)
-	StatColumn(Stats, "Member since", Config.MemberSince, 3, 92)
+	AccountStats.Expires = StatColumn(Stats, "Key expires", Config.KeyExpires, 3, 80)
 	StatSeparator(Stats, 4)
-	StatColumn(Stats, "Key expires", Config.KeyExpires, 5, 70)
+	AccountStats.Executions = StatColumn(Stats, "Executions", Config.Executions, 5, 74)
 	StatSeparator(Stats, 6)
-	StatColumn(Stats, "Last login", Config.LastLogin, 7, 70)
+	AccountStats.LastLogin = StatColumn(Stats, "Last login", Config.LastLogin, 7, 70)
+	self.AccountStats = AccountStats
 
 	local Body = Create("Frame", {
 		Name = "Body",
@@ -1446,7 +1463,7 @@ function Loader:_BuildAccountPage()
 		Size = UDim2.new(1, 0, 0, 30),
 		BackgroundColor3 = Theme.Inset,
 	}, { Corner(5), Stroke(Grey(34)) })
-	local KeyLabel = Text({
+	self.KeyLabel = Text({
 		Name = "Value",
 		Parent = KeyBox,
 		Position = UDim2.fromOffset(11, 0),
@@ -1467,12 +1484,12 @@ function Loader:_BuildAccountPage()
 	}, { List(Enum.FillDirection.Horizontal, 12, Enum.HorizontalAlignment.Right, Enum.VerticalAlignment.Center) })
 	local Reveal = TextAction(KeyActions, "Reveal", "Reveal", 1)
 	local Copy = TextAction(KeyActions, "Copy", "Copy", 2, true)
+	self.RevealButton = Reveal
+	self.KeyRevealed = false
 
-	local Revealed = false
 	self:_Connect(Reveal.Activated, function()
-		Revealed = not Revealed
-		KeyLabel.Text = Revealed and Config.License or MaskKey(Config.License)
-		Reveal.Text = Revealed and "Hide" or "Reveal"
+		self.KeyRevealed = not self.KeyRevealed
+		self:_PaintKey()
 	end)
 	self:_Connect(Copy.Activated, function()
 		self:_Copy(Config.License, Copy, "Copy")
@@ -1597,6 +1614,15 @@ function Loader:_BuildAccountPage()
 		end
 		local Callback = Config.OnResetHWID
 		if not Callback then
+			local Link = Config.Invite:find("^https?://") and Config.Invite or ("https://" .. Config.Invite)
+			if SetClipboard then
+				pcall(SetClipboard, Link)
+			end
+			self:Notify({
+				Title = "Reset in Discord",
+				Text = "Use the bot in our Discord to reset your HWID." .. (SetClipboard and " Invite copied." or ""),
+				Duration = 5,
+			})
 			return
 		end
 		self.Resetting = true
@@ -1638,7 +1664,7 @@ function Loader:_BuildFooter()
 		BorderSizePixel = 0,
 	})
 	HLine({ Parent = Footer, BackgroundColor3 = Grey(28) })
-	Text({
+	self.FooterLeft = Text({
 		Name = "Left",
 		Parent = Footer,
 		Position = UDim2.fromOffset(20, 0),
@@ -2051,7 +2077,7 @@ end
 
 function Loader:_CanLoad()
 	local Record = self.Selected
-	return Record ~= nil and Record.Data.Status == "Working" and not self.Loading
+	return Record ~= nil and Record.Data.Status == "Working" and not self.Loading and not self.Locked
 end
 
 function Loader:_PaintLoad()
@@ -2131,11 +2157,7 @@ function Loader:Load()
 			return
 		end
 
-		local Callback = self.Config.OnLoad
-		local Ok, Error = true, nil
-		if Callback then
-			Ok, Error = pcall(Callback, Record.Data)
-		end
+		local Ok, Error = pcall(self._RunGame, self, Record.Data)
 		if self.Destroyed then
 			return
 		end
@@ -2159,6 +2181,453 @@ function Loader:Load()
 			end))
 		end
 	end)
+end
+
+local PolSecUrls = {
+	Sdk = "https://api.polsec.net/sdk",
+	Loader = "https://api.polsec.net/loader/%s/%s",
+}
+
+local KeyMessages = {
+	key_blacklisted = "This key is blacklisted.",
+	invalid_key = "That key doesn't exist.",
+	invalid_fingerprint = "This key is linked to another device. Reset your HWID in Discord.",
+	key_expired = "This key has expired.",
+	invalid_script_id = "The loader is misconfigured. Contact support.",
+	error = "Couldn't reach the key server. Try again.",
+}
+
+local FileApi = {
+	Read = readfile,
+	Write = writefile,
+	Exists = isfile,
+	Delete = delfile,
+	MakeFolder = makefolder,
+	IsFolder = isfolder,
+}
+
+local function GlobalEnv()
+	return (getgenv and getgenv()) or _G
+end
+
+local function FormatExpiry(Expires)
+	if not Expires then
+		return "Never", "Lifetime"
+	end
+	local Left = Expires - os.time()
+	if Left <= 0 then
+		return "Expired", "Expired"
+	end
+	local Days = math.floor(Left / 86400)
+	if Days >= 1 then
+		return string.format("%d day%s", Days, Days == 1 and "" or "s"), "Timed"
+	end
+	local Hours = math.max(math.floor(Left / 3600), 1)
+	return string.format("%d hour%s", Hours, Hours == 1 and "" or "s"), "Timed"
+end
+
+function Loader:_ReadSavedKey()
+	local Path = self.Config.KeyFile
+	if not (Path and FileApi.Read and FileApi.Exists) then
+		return nil
+	end
+	local Ok, Exists = pcall(FileApi.Exists, Path)
+	if not Ok or not Exists then
+		return nil
+	end
+	local ReadOk, Key = pcall(FileApi.Read, Path)
+	if not ReadOk or type(Key) ~= "string" then
+		return nil
+	end
+	Key = Key:gsub("%s+", "")
+	return Key ~= "" and Key or nil
+end
+
+function Loader:_StoreKey(Key)
+	local Path = self.Config.KeyFile
+	if not Path then
+		return
+	end
+	if Key then
+		if not FileApi.Write then
+			return
+		end
+		local Folder = Path:match("^(.*)[/\\]")
+		if Folder and FileApi.MakeFolder and FileApi.IsFolder then
+			local Ok, Exists = pcall(FileApi.IsFolder, Folder)
+			if Ok and not Exists then
+				pcall(FileApi.MakeFolder, Folder)
+			end
+		end
+		pcall(FileApi.Write, Path, Key)
+	elseif FileApi.Delete and FileApi.Exists then
+		local Ok, Exists = pcall(FileApi.Exists, Path)
+		if Ok and Exists then
+			pcall(FileApi.Delete, Path)
+		end
+	end
+end
+
+function Loader:_CheckScript()
+	local PolSec = self.Config.PolSec
+	if PolSec.CheckScript then
+		return PolSec.CheckScript
+	end
+	for _, Record in ipairs(self.GameOrder) do
+		if Record.Data.Script then
+			return Record.Data.Script
+		end
+	end
+	return nil
+end
+
+function Loader:_CheckKey(Key)
+	if not self.Sdk then
+		local Ok, Sdk = pcall(function()
+			return loadstring(game:HttpGet(PolSecUrls.Sdk, true))()
+		end)
+		if not Ok or type(Sdk) ~= "table" then
+			return { status = "error" }
+		end
+		self.Sdk = Sdk
+	end
+	local ScriptId = self:_CheckScript()
+	if not ScriptId then
+		return { status = "invalid_script_id" }
+	end
+	self.Sdk.script_id = ScriptId
+	local Ok, Result = pcall(self.Sdk.check_key, Key)
+	if not Ok or type(Result) ~= "table" then
+		return { status = "error" }
+	end
+	return Result
+end
+
+function Loader:_PaintKey()
+	local Key = self.Key or ""
+	self.KeyLabel.Text = self.KeyRevealed and Key or MaskKey(Key)
+	self.RevealButton.Text = self.KeyRevealed and "Hide" or "Reveal"
+end
+
+function Loader:_ApplyLicense(Key, User)
+	self.Key = Key
+	self.Config.License = Key
+	self:_PaintKey()
+
+	local ExpiresText, Plan = FormatExpiry(User.key_expires)
+	local Stats = self.AccountStats
+	Stats.Plan.Text = Plan
+	Stats.Expires.Text = ExpiresText
+	Stats.Executions.Text = tostring(User.executions or 0)
+	self.PlanLabel.Text = Plan
+	self.FooterLeft.Text = User.key_expires and (Dim("Key  ") .. "expires in " .. ExpiresText) or (Dim("Key  ") .. "lifetime")
+end
+
+function Loader:_RunGame(Data)
+	local PolSec = self.Config.PolSec
+	if PolSec and Data.Script then
+		GlobalEnv().script_key = self.Key
+		local Source = game:HttpGet(string.format(PolSecUrls.Loader, PolSec.Project, Data.Script), true)
+		local Chunk, CompileError = loadstring(Source)
+		if not Chunk then
+			error(CompileError or "The script failed to compile.", 0)
+		end
+		Chunk()
+	end
+	if self.Config.OnLoad then
+		self.Config.OnLoad(Data)
+	end
+end
+
+function Loader:_BuildKeyPage()
+	local Config = self.Config
+	local Ui = {}
+	self.KeyUi = Ui
+
+	local Page = Create("CanvasGroup", {
+		Name = "KeyPage",
+		Parent = self.Window,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Theme.Back,
+		ZIndex = 4,
+	}, { Corner(7) })
+	Ui.Page = Page
+
+	Create("TextButton", {
+		Name = "Blocker",
+		Parent = Page,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		Text = "",
+		ZIndex = 0,
+	})
+
+	local Column = Create("Frame", {
+		Name = "Column",
+		Parent = Page,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, -10),
+		Size = UDim2.fromOffset(300, 184),
+		BackgroundTransparency = 1,
+	})
+
+	local Mark = Create("Frame", {
+		Name = "Mark",
+		Parent = Column,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.fromScale(0.5, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 22),
+		BackgroundTransparency = 1,
+	}, { List(Enum.FillDirection.Horizontal, 10, nil, Enum.VerticalAlignment.Center) })
+	Create("ImageLabel", {
+		Name = "Logo",
+		Parent = Mark,
+		LayoutOrder = 1,
+		Size = UDim2.fromOffset(20, 20),
+		BackgroundTransparency = 1,
+		Image = Assets.Logo,
+	})
+	Text({
+		Name = "Title",
+		Parent = Mark,
+		LayoutOrder = 2,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 22),
+		Text = Config.Title,
+		TextSize = 15,
+		FontFace = Fonts.Bold,
+		TextColor3 = Theme.White,
+	})
+	Text({
+		Name = "Sub",
+		Parent = Column,
+		Position = UDim2.fromOffset(0, 30),
+		Size = UDim2.new(1, 0, 0, 14),
+		Text = "Enter your license key to continue",
+		TextSize = 10,
+		TextColor3 = Theme.Sub,
+		TextXAlignment = Enum.TextXAlignment.Center,
+	})
+
+	Caption({ Parent = Column, Position = UDim2.fromOffset(0, 64), Size = UDim2.new(1, 0, 0, 12), Text = "LICENSE KEY" })
+	local Box = Create("Frame", {
+		Name = "Box",
+		Parent = Column,
+		Position = UDim2.fromOffset(0, 82),
+		Size = UDim2.new(1, 0, 0, 34),
+		BackgroundColor3 = Theme.Inset,
+	}, { Corner(5) })
+	local BoxStroke = Stroke(Theme.Stroke)
+	BoxStroke.Parent = Box
+	local Input = Create("TextBox", {
+		Name = "Input",
+		Parent = Box,
+		Position = UDim2.fromOffset(12, 0),
+		Size = UDim2.new(1, -24, 1, 0),
+		BackgroundTransparency = 1,
+		ClearTextOnFocus = false,
+		FontFace = Fonts.Bold,
+		PlaceholderText = "Paste your key",
+		PlaceholderColor3 = Grey(68),
+		Text = "",
+		TextColor3 = Theme.Text,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	Ui.Box = Box
+	Ui.Input = Input
+
+	Ui.Status = Text({
+		Name = "Status",
+		Parent = Column,
+		Position = UDim2.fromOffset(0, 122),
+		Size = UDim2.new(1, 0, 0, 14),
+		TextSize = 10,
+		TextColor3 = Theme.Sub,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+
+	local Button = Create("TextButton", {
+		Name = "Continue",
+		Parent = Column,
+		Position = UDim2.fromOffset(0, 148),
+		Size = UDim2.new(1, 0, 0, 34),
+		BackgroundColor3 = Theme.White,
+		AutoButtonColor = false,
+		Text = "",
+	}, { Corner(5) })
+	local Gradient = Create("UIGradient", {
+		Parent = Button,
+		Rotation = 90,
+		Color = ColorSequence.new(Theme.White, Grey(218)),
+	})
+	local ButtonScale = Create("UIScale", { Parent = Button })
+	Ui.Label = Text({
+		Name = "Label",
+		Parent = Button,
+		Size = UDim2.fromScale(1, 1),
+		Text = "Continue",
+		TextSize = 12,
+		FontFace = Fonts.Bold,
+		TextColor3 = Theme.Dark,
+		TextXAlignment = Enum.TextXAlignment.Center,
+	})
+
+	local GetKey = Create("TextButton", {
+		Name = "GetKey",
+		Parent = Page,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -20),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 16),
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		RichText = true,
+		Text = Dim("Don't have a key?   ") .. "Get one in Discord",
+		TextSize = 10,
+		FontFace = Fonts.Bold,
+		TextColor3 = Grey(220),
+	})
+
+	self:_Connect(Input.Focused, function()
+		Tween(BoxStroke, Tweens.Fast, { Color = Grey(70) })
+	end)
+	self:_Connect(Input.FocusLost, function(EnterPressed)
+		Tween(BoxStroke, Tweens.Fast, { Color = Theme.Stroke })
+		if EnterPressed then
+			self:_SubmitKey(Input.Text)
+		end
+	end)
+	self:_Connect(Button.MouseEnter, function()
+		Tween(Gradient, Tweens.Fast, { Offset = Vector2.new(0, -0.25) })
+	end)
+	self:_Connect(Button.MouseLeave, function()
+		Tween(Gradient, Tweens.Fast, { Offset = Vector2.zero })
+		Tween(ButtonScale, Tweens.Fast, { Scale = 1 })
+	end)
+	self:_Connect(Button.MouseButton1Down, function()
+		Tween(ButtonScale, Tweens.Fast, { Scale = 0.98 })
+	end)
+	self:_Connect(Button.MouseButton1Up, function()
+		Tween(ButtonScale, Tweens.Pop, { Scale = 1 })
+	end)
+	self:_Connect(Button.Activated, function()
+		self:_SubmitKey(Input.Text)
+	end)
+	self:_Connect(GetKey.MouseEnter, function()
+		Tween(GetKey, Tweens.Fast, { TextColor3 = Theme.White })
+	end)
+	self:_Connect(GetKey.MouseLeave, function()
+		Tween(GetKey, Tweens.Fast, { TextColor3 = Grey(220) })
+	end)
+	self:_Connect(GetKey.Activated, function()
+		local Link = Config.Invite:find("^https?://") and Config.Invite or ("https://" .. Config.Invite)
+		self:_Copy(Link, GetKey, GetKey.Text)
+	end)
+end
+
+function Loader:_SetKeyStatus(Message, IsError)
+	local Status = self.KeyUi and self.KeyUi.Status
+	if not Status then
+		return
+	end
+	Status.Text = Message
+	Status.TextColor3 = IsError and Grey(220) or Theme.Sub
+end
+
+function Loader:_ShakeKeyBox()
+	local Box = self.KeyUi and self.KeyUi.Box
+	if not Box then
+		return
+	end
+	task.spawn(function()
+		for _, Offset in ipairs({ 6, -5, 4, -2, 0 }) do
+			if self.Destroyed then
+				return
+			end
+			Tween(Box, TweenInfo.new(0.05, Enum.EasingStyle.Sine), { Position = UDim2.fromOffset(Offset, 82) })
+			task.wait(0.05)
+		end
+	end)
+end
+
+function Loader:_SubmitKey(Key, Silent)
+	local Ui = self.KeyUi
+	if self.Checking or not self.Locked or not Ui then
+		return
+	end
+	Key = (Key or ""):gsub("%s+", "")
+	if Key == "" then
+		self:_SetKeyStatus("Paste your key first.", true)
+		self:_ShakeKeyBox()
+		return
+	end
+
+	self.Checking = true
+	Ui.Input.TextEditable = false
+	Ui.Label.Text = "Checking..."
+	self:_SetKeyStatus(Silent and "Checking your saved key..." or "Checking key...", false)
+
+	task.spawn(function()
+		local Result = self:_CheckKey(Key)
+		self.Checking = false
+		if self.Destroyed or self.KeyUi ~= Ui then
+			return
+		end
+		Ui.Input.TextEditable = true
+		Ui.Label.Text = "Continue"
+
+		if Result.status == "key_valid" then
+			self:_ApplyLicense(Key, type(Result.user) == "table" and Result.user or {})
+			if self.Preferences.RememberKey then
+				self:_StoreKey(Key)
+			end
+			self:_Unlock()
+			self:Notify({ Title = "Key accepted", Text = "Pick a game and press Load.", Type = "Success" })
+			return
+		end
+
+		local Message = KeyMessages[Result.status] or KeyMessages.error
+		local User = Result.user
+		if Result.status == "key_blacklisted" and type(User) == "table" and User.blacklist_reason then
+			Message = Message .. " " .. tostring(User.blacklist_reason)
+		end
+		if Silent and Result.status ~= "error" then
+			self:_StoreKey(nil)
+		end
+		self:_SetKeyStatus(Message, true)
+		if not Silent then
+			self:_ShakeKeyBox()
+		end
+	end)
+end
+
+function Loader:_ResumeSavedKey()
+	local Preset = self.Config.PolSec.Key or GlobalEnv().script_key
+	if type(Preset) ~= "string" or Preset:gsub("%s+", "") == "" then
+		Preset = nil
+	end
+	local Saved = Preset or self:_ReadSavedKey()
+	if Saved then
+		self.KeyUi.Input.Text = Saved
+		self:_SubmitKey(Saved, true)
+	end
+end
+
+function Loader:_Unlock()
+	local Ui = self.KeyUi
+	self.Locked = false
+	self.KeyUi = nil
+	self:_PaintLoad()
+	if Ui then
+		Tween(Ui.Page, Tweens.Slow, { GroupTransparency = 1 }).Completed:Once(function()
+			Ui.Page:Destroy()
+		end)
+	end
+	self:_TryAutoLoad()
 end
 
 function Loader:_PlayIntro()
@@ -2494,15 +2963,20 @@ function Loader:Show()
 	Tween(self.BorderStroke, Tweens.Normal, { Transparency = 0 })
 	Tween(self.Shadow, Tweens.Slow, { ImageTransparency = 0.15 })
 
+	self:_TryAutoLoad()
+end
+
+function Loader:_TryAutoLoad()
 	local Target = self.AutoLoadTarget
-	if Target and self.Preferences.AutoLoad then
-		self.AutoLoadTarget = nil
-		self.Maid:Give(task.delay(0.5, function()
-			if not self.Destroyed and self.Selected == Target then
-				self:Load()
-			end
-		end))
+	if not Target or self.Locked or not self.Preferences.AutoLoad then
+		return
 	end
+	self.AutoLoadTarget = nil
+	self.Maid:Give(task.delay(0.5, function()
+		if not self.Destroyed and self.Selected == Target then
+			self:Load()
+		end
+	end))
 end
 
 function Loader:Hide()
