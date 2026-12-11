@@ -272,7 +272,8 @@ local Defaults = {
 	ToggleKey = Enum.KeyCode.RightShift,
 	Plan = "Lifetime",
 	Executions = "0",
-	PolSec = nil,
+	KeySystem = nil,
+	KeyGlobal = "script_key",
 	KeyFile = "Umbrella/key.txt",
 	KeyExpires = "29 days",
 	LastLogin = "Today",
@@ -325,7 +326,7 @@ function Loader.new(Config)
 	self.Drag = { Active = false }
 	local ExecutorName, ExecutorVersion = DetectExecutor()
 	self.Executor = { Name = ExecutorName, Version = ExecutorVersion }
-	self.Locked = Config.PolSec ~= nil
+	self.Locked = Config.KeySystem ~= nil
 	self.Key = Config.License
 	if self.Locked then
 		self.Key = nil
@@ -1456,7 +1457,7 @@ function Loader:_BuildAccountPage()
 	self.AccountStats = AccountStats
 
 	local Links = {}
-	if Config.PolSec then
+	if Config.KeySystem then
 		Links[#Links + 1] = {
 			Text = "Unload key",
 			Callback = function()
@@ -2177,20 +2178,6 @@ function Loader:Load()
 	end)
 end
 
-local PolSecUrls = {
-	Sdk = "https://api.polsec.net/sdk",
-	Loader = "https://api.polsec.net/loader/%s/%s",
-}
-
-local KeyMessages = {
-	key_blacklisted = "This key is blacklisted.",
-	invalid_key = "That key doesn't exist.",
-	invalid_fingerprint = "This key is linked to another device. Reset your HWID in Discord.",
-	key_expired = "This key has expired.",
-	invalid_script_id = "The loader is misconfigured. Contact support.",
-	error = "Couldn't reach the key server. Try again.",
-}
-
 local FileApi = {
 	Read = readfile,
 	Write = writefile,
@@ -2265,37 +2252,13 @@ function Loader:_StoreKey(Key)
 	end
 end
 
-function Loader:_CheckScript()
-	local PolSec = self.Config.PolSec
-	if PolSec.CheckScript then
-		return PolSec.CheckScript
-	end
-	for _, Record in ipairs(self.GameOrder) do
-		if Record.Data.Script then
-			return Record.Data.Script
-		end
-	end
-	return nil
-end
-
 function Loader:_CheckKey(Key)
-	if not self.Sdk then
-		local Ok, Sdk = pcall(function()
-			return loadstring(game:HttpGet(PolSecUrls.Sdk, true))()
-		end)
-		if not Ok or type(Sdk) ~= "table" then
-			return { status = "error" }
-		end
-		self.Sdk = Sdk
+	local Ok, Result = pcall(self.Config.KeySystem.Check, Key)
+	if not Ok then
+		warn("[Umbrella] Key check failed:", Result)
 	end
-	local ScriptId = self:_CheckScript()
-	if not ScriptId then
-		return { status = "invalid_script_id" }
-	end
-	self.Sdk.script_id = ScriptId
-	local Ok, Result = pcall(self.Sdk.check_key, Key)
 	if not Ok or type(Result) ~= "table" then
-		return { status = "error" }
+		return { Valid = false, Retry = true, Message = "Couldn't reach the key server. Try again." }
 	end
 	return Result
 end
@@ -2306,16 +2269,16 @@ function Loader:_PaintKey()
 	self.RevealButton.Text = self.KeyRevealed and "Hide" or "Reveal"
 end
 
-function Loader:_ApplyLicense(Key, User)
+function Loader:_ApplyLicense(Key, Result)
 	self.Key = Key
 	self.Config.License = Key
 	self:_PaintKey()
 
-	local ExpiresText, Plan = FormatExpiry(User.key_expires)
+	local ExpiresText, Plan = FormatExpiry(tonumber(Result.Expires))
 	local Stats = self.AccountStats
 	Stats.Plan.Text = Plan
 	Stats.Expires.Text = ExpiresText
-	Stats.Executions.Text = tostring(User.executions or 0)
+	Stats.Executions.Text = tostring(Result.Executions or 0)
 	self.PlanLabel.Text = Plan
 	if Plan == "Lifetime" then
 		self.FooterLeft.Text = Dim("Key  ") .. "lifetime"
@@ -2325,10 +2288,11 @@ function Loader:_ApplyLicense(Key, User)
 end
 
 function Loader:_RunGame(Data)
-	local PolSec = self.Config.PolSec
-	if PolSec and Data.Script then
-		GlobalEnv().script_key = self.Key
-		local Source = game:HttpGet(string.format(PolSecUrls.Loader, PolSec.Project, Data.Script), true)
+	if Data.Url then
+		if self.Key and self.Config.KeyGlobal then
+			GlobalEnv()[self.Config.KeyGlobal] = self.Key
+		end
+		local Source = game:HttpGet(Data.Url, true)
 		local Chunk, CompileError = loadstring(Source)
 		if not Chunk then
 			error(CompileError or "The script failed to compile.", 0)
@@ -2610,25 +2574,26 @@ function Loader:_SubmitKey(Key, Silent)
 		Ui.Input.TextEditable = true
 		Ui.Label.Text = "Continue"
 
-		if Result.status == "key_valid" then
-			self:_ApplyLicense(Key, type(Result.user) == "table" and Result.user or {})
+		if type(Result.Notify) == "table" then
+			self:Notify(Result.Notify)
+		end
+
+		if Result.Valid then
+			self:_ApplyLicense(Key, Result)
 			if self.Preferences.RememberKey then
 				self:_StoreKey(Key)
 			end
 			self:_Unlock()
-			self:Notify({ Title = "Key accepted", Text = "Pick a game and press Load.", Type = "Success" })
+			if type(Result.Notify) ~= "table" then
+				self:Notify({ Title = "Key accepted", Text = "Pick a game and press Load.", Type = "Success" })
+			end
 			return
 		end
 
-		local Message = KeyMessages[Result.status] or KeyMessages.error
-		local User = Result.user
-		if Result.status == "key_blacklisted" and type(User) == "table" and User.blacklist_reason then
-			Message = Message .. " " .. tostring(User.blacklist_reason)
-		end
-		if Silent and Result.status ~= "error" then
+		if Silent and not Result.Retry then
 			self:_StoreKey(nil)
 		end
-		self:_SetKeyStatus(Message, true)
+		self:_SetKeyStatus(tostring(Result.Message or "That key isn't valid."), true)
 		if not Silent then
 			self:_ShakeKeyBox()
 		end
@@ -2636,7 +2601,8 @@ function Loader:_SubmitKey(Key, Silent)
 end
 
 function Loader:_ResumeSavedKey()
-	local Preset = self.Config.PolSec.Key or GlobalEnv().script_key
+	local KeyGlobal = self.Config.KeyGlobal
+	local Preset = KeyGlobal and GlobalEnv()[KeyGlobal]
 	if type(Preset) ~= "string" or Preset:gsub("%s+", "") == "" then
 		Preset = nil
 	end
@@ -3098,7 +3064,7 @@ function Loader:Unload()
 end
 
 function Loader:UnloadKey()
-	if self.Destroyed or self.Unloading or self.Locked or not self.Config.PolSec then
+	if self.Destroyed or self.Unloading or self.Locked or not self.Config.KeySystem then
 		return
 	end
 	if self.Loading then
@@ -3106,9 +3072,12 @@ function Loader:UnloadKey()
 		return
 	end
 
-	local Env = GlobalEnv()
-	if Env.script_key == self.Key then
-		Env.script_key = nil
+	local KeyGlobal = self.Config.KeyGlobal
+	if KeyGlobal then
+		local Env = GlobalEnv()
+		if Env[KeyGlobal] == self.Key then
+			Env[KeyGlobal] = nil
+		end
 	end
 	self:_StoreKey(nil)
 	self.Key = nil
