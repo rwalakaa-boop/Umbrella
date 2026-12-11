@@ -77,6 +77,14 @@ function Maid:Give(Task)
 	return Task
 end
 
+function Maid:Take(Task)
+	local Index = table.find(self.Tasks, Task)
+	if Index then
+		table.remove(self.Tasks, Index)
+	end
+	return Task
+end
+
 function Maid:Clean()
 	local Tasks = self.Tasks
 	for Index = #Tasks, 1, -1 do
@@ -1431,7 +1439,14 @@ function Loader:_BuildAccountPage()
 	AccountStats.LastLogin = StatColumn(Stats, "Last login", Config.LastLogin, 7, 70)
 	self.AccountStats = AccountStats
 
-	self:_BuildUnloadButton(Info, Vector2.new(1, 1), UDim2.new(1, 0, 1, -3))
+	self:_BuildActionButton(Info, "Unload", Vector2.new(1, 1), UDim2.new(1, 0, 1, -3), function()
+		self:Unload()
+	end)
+	if Config.PolSec then
+		self:_BuildActionButton(Info, "Unload key", Vector2.new(1, 1), UDim2.new(1, -92, 1, -3), function()
+			self:UnloadKey()
+		end)
+	end
 
 	local Body = Create("Frame", {
 		Name = "Body",
@@ -2363,7 +2378,7 @@ function Loader:_RunGame(Data)
 	end
 end
 
-function Loader:_BuildKeyPage()
+function Loader:_BuildKeyPage(Animate)
 	local Config = self.Config
 	local Ui = {}
 	self.KeyUi = Ui
@@ -2516,7 +2531,9 @@ function Loader:_BuildKeyPage()
 		TextColor3 = Grey(220),
 	})
 
-	self:_BuildUnloadButton(Page, Vector2.new(1, 0), UDim2.new(1, -18, 0, 18))
+	self:_BuildActionButton(Page, "Unload", Vector2.new(1, 0), UDim2.new(1, -18, 0, 18), function()
+		self:Unload()
+	end)
 
 	self:_Connect(Input.Focused, function()
 		Tween(BoxStroke, Tweens.Fast, { Color = Grey(70) })
@@ -2553,6 +2570,11 @@ function Loader:_BuildKeyPage()
 		local Link = Config.Invite:find("^https?://") and Config.Invite or ("https://" .. Config.Invite)
 		self:_Copy(Link, GetKey, GetKey.Text)
 	end)
+
+	if Animate then
+		Page.GroupTransparency = 1
+		Tween(Page, Tweens.Slow, { GroupTransparency = 0 })
+	end
 end
 
 function Loader:_SetKeyStatus(Message, IsError)
@@ -3023,16 +3045,16 @@ function Loader:Hide()
 	end)
 end
 
-function Loader:_BuildUnloadButton(Parent, AnchorPoint, Position)
+function Loader:_BuildActionButton(Parent, Label, AnchorPoint, Position, Callback)
 	local Button = Create("TextButton", {
-		Name = "Unload",
+		Name = Label,
 		Parent = Parent,
 		AnchorPoint = AnchorPoint,
 		Position = Position,
-		Size = UDim2.fromOffset(78, 26),
+		Size = UDim2.fromOffset(84, 26),
 		BackgroundColor3 = Theme.Inset,
 		AutoButtonColor = false,
-		Text = "Unload",
+		Text = Label,
 		TextSize = 10,
 		FontFace = Fonts.Bold,
 		TextColor3 = Grey(200),
@@ -3049,9 +3071,7 @@ function Loader:_BuildUnloadButton(Parent, AnchorPoint, Position)
 		Tween(Button, Tweens.Fast, { TextColor3 = Grey(200), BackgroundColor3 = Theme.Inset })
 		Tween(ButtonStroke, Tweens.Fast, { Color = Grey(40) })
 	end)
-	self:_Connect(Button.Activated, function()
-		self:Unload()
-	end)
+	self:_Connect(Button.Activated, Callback)
 	return Button
 end
 
@@ -3060,6 +3080,13 @@ function Loader:Unload()
 		return
 	end
 	self.Unloading = true
+	self:Notify({ Title = "Unloaded", Text = "Umbrella was closed. Run the script again to reopen it.", Duration = 3 })
+
+	local Notices = self.Maid:Take(self.NotifyGui)
+	task.delay(3.6, function()
+		Notices:Destroy()
+	end)
+
 	if not self.Visible then
 		self:Destroy()
 		return
@@ -3068,6 +3095,32 @@ function Loader:Unload()
 	task.delay(Tweens.Close.Time + 0.05, function()
 		self:Destroy()
 	end)
+end
+
+function Loader:UnloadKey()
+	if self.Destroyed or self.Unloading or self.Locked or not self.Config.PolSec then
+		return
+	end
+	if self.Loading then
+		self:Notify({ Title = "Please wait", Text = "A game is still loading.", Type = "Warning" })
+		return
+	end
+
+	local Env = GlobalEnv()
+	if Env.script_key == self.Key then
+		Env.script_key = nil
+	end
+	self:_StoreKey(nil)
+	self.Key = nil
+	self.KeyRevealed = false
+	self:_PaintKey()
+
+	self.Locked = true
+	self:SetProgress(0, "")
+	self:_PaintLoad()
+	self:_BuildKeyPage(true)
+	self:SelectTab("Games", true)
+	self:Notify({ Title = "Key unloaded", Text = "Your key was removed from this device. Enter a key to continue.", Type = "Warning" })
 end
 
 function Loader:Toggle()
@@ -3084,8 +3137,10 @@ function Loader:Destroy()
 	end
 	self.Destroyed = true
 	self.Visible = false
-	for _, Toast in ipairs(table.clone(self.Toasts)) do
-		Toast:Dismiss()
+	if not self.Unloading then
+		for _, Toast in ipairs(table.clone(self.Toasts)) do
+			Toast:Dismiss()
+		end
 	end
 	table.clear(self.Toasts)
 	for _, Pending in next, self.Flashes do
