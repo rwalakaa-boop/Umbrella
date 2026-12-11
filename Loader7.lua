@@ -270,14 +270,14 @@ local Defaults = {
 	Title = "Umbrella",
 	Invite = "discord.gg/umbrella",
 	ToggleKey = Enum.KeyCode.RightShift,
-	Plan = "Lifetime",
+	Plan = "None",
 	Executions = "0",
 	KeySystem = nil,
 	KeyGlobal = "script_key",
 	KeyFile = "Umbrella/key.txt",
-	KeyExpires = "29 days",
+	KeyExpires = "Never",
 	LastLogin = "Today",
-	License = "UMB-A1B2-C3D4-7F3A",
+	License = "",
 	Games = {},
 	Changelog = {},
 	Sessions = {},
@@ -1156,6 +1156,16 @@ function Loader:_BuildChangelogPage()
 	}, { List() })
 
 	local LineHeight = 18
+	if #self.Config.Changelog == 0 then
+		Text({
+			Name = "Empty",
+			Parent = Scroll,
+			Size = UDim2.new(1, 0, 0, 24),
+			Text = "No updates yet",
+			TextSize = 11,
+			TextColor3 = Theme.Sub,
+		})
+	end
 	for Index, Entry in ipairs(self.Config.Changelog) do
 		local Lines = Entry.Lines or {}
 		local Newest = Index == 1
@@ -1547,6 +1557,16 @@ function Loader:_BuildAccountPage()
 		BackgroundTransparency = 1,
 	}, { List() })
 	local SessionCount = #Config.Sessions
+	if SessionCount == 0 then
+		Text({
+			Name = "Empty",
+			Parent = Sessions,
+			Size = UDim2.new(1, 0, 0, 28),
+			Text = "No sessions yet",
+			TextSize = 11,
+			TextColor3 = Theme.Sub,
+		})
+	end
 	for Index, Session in ipairs(Config.Sessions) do
 		local Row = Create("Frame", {
 			Name = "Session",
@@ -1665,7 +1685,7 @@ function Loader:_BuildFooter()
 		Position = UDim2.fromOffset(20, 0),
 		Size = UDim2.new(0.5, 0, 1, 0),
 		RichText = true,
-		Text = Dim("Key  ") .. "expires in " .. Config.KeyExpires,
+		Text = Dim("Key  ") .. (Config.KeyExpires == "Never" and "lifetime" or ("expires in " .. Config.KeyExpires)),
 		TextSize = 10,
 		TextColor3 = Grey(175),
 	})
@@ -2034,8 +2054,8 @@ function Loader:SelectGame(Name, Instant)
 		Hud.Meta.Text = Dim("Place ") .. tostring(Data.PlaceId)
 		Hud.Status.Text = Data.Status or ""
 		Hud.Status.TextColor3 = Data.Status == "Working" and Theme.White or Theme.Muted
-		Hud.Updated.Text = Data.Updated or ""
-		Hud.Features.Text = tostring(Data.Features or "")
+		Hud.Updated.Text = Data.Updated or "-"
+		Hud.Features.Text = tostring(Data.Features or "-")
 		self:_PaintLoad()
 	end
 
