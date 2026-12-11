@@ -458,6 +458,14 @@ function Loader:_Build()
 	Current = Current or self.GameOrder[1]
 	if Current then
 		self:SelectGame(Current.Data.Name, true)
+	else
+		local Hud = self.Hud
+		Hud.Name.Text = "No games yet"
+		Hud.Meta.Text = Dim("Check back soon")
+		Hud.Status.Text = "-"
+		Hud.Updated.Text = "-"
+		Hud.Features.Text = "-"
+		self:_PaintLoad()
 	end
 	self:SelectTab("Games", true)
 	self.AutoLoadTarget = Current and Current.Data.PlaceId == game.PlaceId and Current or nil
@@ -957,6 +965,18 @@ function Loader:_BuildGamesPage()
 		ScrollBarImageColor3 = Grey(60),
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 	}, { List(nil, 2) })
+
+	if #self.Config.Games == 0 then
+		local Empty = Text({
+			Name = "Empty",
+			Parent = Rows,
+			Size = UDim2.new(1, 0, 0, 36),
+			Text = "No games yet",
+			TextSize = 11,
+			TextColor3 = Theme.Sub,
+		})
+		Padding(0, 0, 10, 0).Parent = Empty
+	end
 
 	for Index, Data in ipairs(self.Config.Games) do
 		self:_BuildGameRow(Rows, Data, Index)
@@ -2103,7 +2123,7 @@ function Loader:_PaintLoad()
 	elseif Available then
 		self.LoadLabel.Text = "Load " .. Record.Data.Name
 	else
-		self.LoadLabel.Text = "Unavailable"
+		self.LoadLabel.Text = Record and "Unavailable" or "No games"
 	end
 	self.LoadGradient.Enabled = Available and not self.Loading
 	Tween(self.LoadButton, Tweens.Fast, {
@@ -2113,7 +2133,13 @@ function Loader:_PaintLoad()
 		TextColor3 = (Available and not self.Loading) and Theme.Dark or Grey(120),
 	})
 	if not self.Loading and self.Lit == 0 then
-		self.State.Text = Available and ("Ready" .. Dim("   waiting")) or ("Paused" .. Dim("   game updating"))
+		if Available then
+			self.State.Text = "Ready" .. Dim("   waiting")
+		elseif Record then
+			self.State.Text = "Paused" .. Dim("   game updating")
+		else
+			self.State.Text = "Idle" .. Dim("   no games added")
+		end
 	end
 end
 
