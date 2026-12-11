@@ -262,7 +262,7 @@ local Defaults = {
 		{ Id = "Beta", Text = "Beta builds", Default = false },
 	},
 	Intro = true,
-	IntroSteps = { "Initializing", "Checking key", "Fetching games", "Ready" },
+	IntroDuration = 1.2,
 	OnLoad = nil,
 	OnResetHWID = nil,
 	OnPreferenceChanged = nil,
@@ -2162,107 +2162,79 @@ function Loader:Load()
 end
 
 function Loader:_PlayIntro()
-	local Gui = self.Maid:Give(Create("ScreenGui", {
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		IgnoreGuiInset = true,
-		ResetOnSpawn = false,
-		DisplayOrder = 102,
-	}))
-
-	local Backdrop = Create("TextButton", {
-		Name = "Backdrop",
-		Parent = Gui,
+	local Splash = Create("CanvasGroup", {
+		Name = "Splash",
+		Parent = self.Window,
 		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Grey(5),
+		BackgroundColor3 = Theme.Back,
+		GroupTransparency = 1,
+		ZIndex = 5,
+	}, { Corner(7) })
+
+	local Blocker = Create("TextButton", {
+		Name = "Blocker",
+		Parent = Splash,
+		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
 		AutoButtonColor = false,
 		Text = "",
+		ZIndex = 3,
 	})
 
-	local Width, Center = 240, 120
-	local Content = Create("CanvasGroup", {
-		Name = "Content",
-		Parent = Gui,
+	local Mark = Create("Frame", {
+		Name = "Mark",
+		Parent = Splash,
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(Width, 170),
+		Position = UDim2.new(0.5, 0, 0.5, -6),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 22),
 		BackgroundTransparency = 1,
-		GroupTransparency = 1,
-	})
-
-	local Ring = Create("Frame", {
-		Name = "Ring",
-		Parent = Content,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromOffset(Center, 52),
-		Size = UDim2.fromOffset(44, 44),
-		BackgroundTransparency = 1,
-	}, { Create("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-	local RingStroke = Stroke(Theme.White, 1)
-	RingStroke.Parent = Ring
-
+	}, { List(Enum.FillDirection.Horizontal, 10, nil, Enum.VerticalAlignment.Center) })
 	local Logo = Create("ImageLabel", {
 		Name = "Logo",
-		Parent = Content,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromOffset(Center, 52),
-		Size = UDim2.fromOffset(40, 40),
+		Parent = Mark,
+		LayoutOrder = 1,
+		Size = UDim2.fromOffset(20, 20),
 		BackgroundTransparency = 1,
 		Image = Assets.Logo,
+		ImageTransparency = 1,
 	})
-	local LogoScale = Create("UIScale", { Parent = Logo, Scale = 0.6 })
-
 	local Title = Text({
 		Name = "Title",
-		Parent = Content,
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromOffset(Center, 102),
-		Size = UDim2.fromOffset(Width, 18),
+		Parent = Mark,
+		LayoutOrder = 2,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromOffset(0, 22),
 		Text = self.Config.Title,
 		TextSize = 15,
 		FontFace = Fonts.Bold,
 		TextColor3 = Theme.White,
 		TextTransparency = 1,
-		TextXAlignment = Enum.TextXAlignment.Center,
-	})
-	local Steps = self.Config.IntroSteps
-	local Status = Text({
-		Name = "Status",
-		Parent = Content,
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromOffset(Center, 122),
-		Size = UDim2.fromOffset(Width, 12),
-		Text = Steps[1] or "",
-		TextSize = 10,
-		TextColor3 = Theme.Sub,
-		TextXAlignment = Enum.TextXAlignment.Center,
 	})
 
-	local Count = 20
-	local Bar = Create("Frame", {
-		Name = "Progress",
-		Parent = Content,
+	local Track = Create("Frame", {
+		Name = "Track",
+		Parent = Splash,
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromOffset(Center, 146),
-		Size = UDim2.fromOffset(160, 3),
+		Position = UDim2.new(0.5, 0, 0.5, 18),
+		Size = UDim2.fromOffset(120, 1),
+		BackgroundColor3 = Grey(32),
 		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
 	})
-	local Segments = table.create(Count)
-	for Index = 1, Count do
-		Segments[Index] = Create("Frame", {
-			Parent = Bar,
-			Position = UDim2.new((Index - 1) / Count, 1, 0, 0),
-			Size = UDim2.new(1 / Count, -2, 1, 0),
-			BackgroundColor3 = Theme.White,
-			BackgroundTransparency = 0.85,
-			BorderSizePixel = 0,
-		}, { Corner(1) })
-	end
+	local Fill = Create("Frame", {
+		Name = "Fill",
+		Parent = Track,
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Theme.White,
+		BorderSizePixel = 0,
+	})
 
 	local Skip = false
-	self:_Connect(Backdrop.Activated, function()
+	local Connection = Blocker.Activated:Connect(function()
 		Skip = true
 	end)
+	self.Maid:Give(Connection)
 
 	local function Hold(Seconds)
 		local Ends = os.clock() + Seconds
@@ -2271,55 +2243,31 @@ function Loader:_PlayIntro()
 		end
 	end
 
-	local PulseInfo = TweenInfo.new(0.9, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	local function Pulse()
-		Ring.Size = UDim2.fromOffset(44, 44)
-		RingStroke.Transparency = 0.35
-		Tween(Ring, PulseInfo, { Size = UDim2.fromOffset(112, 112) })
-		Tween(RingStroke, PulseInfo, { Transparency = 1 })
-	end
-
-	Mount(Gui)
+	self:Show()
+	Tween(Splash, Tweens.Normal, { GroupTransparency = 0 })
 
 	self.Maid:Give(task.spawn(function()
-		Tween(Backdrop, Tweens.Slow, { BackgroundTransparency = 0 })
-		Tween(Content, Tweens.Slow, { GroupTransparency = 0 })
-		Tween(LogoScale, TweenInfo.new(0.6, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
-		Hold(0.25)
-		Tween(Title, Tweens.Slow, { TextTransparency = 0, Position = UDim2.fromOffset(Center, 96) })
-		Pulse()
+		Hold(0.15)
+		Tween(Logo, Tweens.Slow, { ImageTransparency = 0 })
+		Tween(Title, Tweens.Slow, { TextTransparency = 0 })
+		Tween(Mark, Tweens.Slow, { Position = UDim2.new(0.5, 0, 0.5, -10) })
+		Tween(Track, Tweens.Slow, { BackgroundTransparency = 0 })
+		Hold(0.2)
 
-		local Lit = 0
-		local PerStep = Count / math.max(#Steps, 1)
-		for Index, Step in ipairs(Steps) do
-			if Skip then
-				break
-			end
-			Status.Text = Step
-			local Target = math.floor(Index * PerStep + 0.5)
-			while Lit < Target and not Skip do
-				Lit += 1
-				Tween(Segments[Lit], Tweens.Fast, { BackgroundTransparency = 0 })
-				Hold(0.035)
-			end
-			if Index == math.ceil(#Steps / 2) then
-				Pulse()
-			end
-			Hold(0.2)
-		end
-		for Index = Lit + 1, Count do
-			Segments[Index].BackgroundTransparency = 0
-		end
-		Status.Text = Steps[#Steps] or ""
-		Hold(0.25)
+		local Duration = math.max(tonumber(self.Config.IntroDuration) or 1.2, 0.2)
+		local Progress = Tween(Fill, TweenInfo.new(Duration, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), {
+			Size = UDim2.fromScale(1, 1),
+		})
+		Hold(Duration)
+		Progress:Cancel()
+		Fill.Size = UDim2.fromScale(1, 1)
+		Hold(0.15)
 
-		Tween(LogoScale, Tweens.Close, { Scale = 1.15 })
-		Tween(Content, Tweens.Normal, { GroupTransparency = 1 })
-		Tween(Backdrop, TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
-		task.wait(0.15)
-		self:Show()
-		task.wait(0.4)
-		Gui:Destroy()
+		Connection:Disconnect()
+		Tween(Mark, Tweens.Normal, { Position = UDim2.new(0.5, 0, 0.5, -14) })
+		Tween(Splash, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { GroupTransparency = 1 })
+		task.wait(0.35)
+		Splash:Destroy()
 	end))
 end
 
