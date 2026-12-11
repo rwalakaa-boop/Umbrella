@@ -1431,6 +1431,8 @@ function Loader:_BuildAccountPage()
 	AccountStats.LastLogin = StatColumn(Stats, "Last login", Config.LastLogin, 7, 70)
 	self.AccountStats = AccountStats
 
+	self:_BuildUnloadButton(Info, Vector2.new(1, 1), UDim2.new(1, 0, 1, -3))
+
 	local Body = Create("Frame", {
 		Name = "Body",
 		Parent = Page,
@@ -2210,8 +2212,11 @@ local function GlobalEnv()
 	return (getgenv and getgenv()) or _G
 end
 
+local StartupGrace = 1.5
+local LifetimeThreshold = 5 * 365 * 86400
+
 local function FormatExpiry(Expires)
-	if not Expires then
+	if not Expires or Expires - os.time() > LifetimeThreshold then
 		return "Never", "Lifetime"
 	end
 	local Left = Expires - os.time()
@@ -2320,7 +2325,11 @@ function Loader:_ApplyLicense(Key, User)
 	Stats.Expires.Text = ExpiresText
 	Stats.Executions.Text = tostring(User.executions or 0)
 	self.PlanLabel.Text = Plan
-	self.FooterLeft.Text = User.key_expires and (Dim("Key  ") .. "expires in " .. ExpiresText) or (Dim("Key  ") .. "lifetime")
+	if Plan == "Lifetime" then
+		self.FooterLeft.Text = Dim("Key  ") .. "lifetime"
+	else
+		self.FooterLeft.Text = Dim("Key  ") .. "expires in " .. ExpiresText
+	end
 end
 
 function Loader:_RunGame(Data)
@@ -2332,7 +2341,22 @@ function Loader:_RunGame(Data)
 		if not Chunk then
 			error(CompileError or "The script failed to compile.", 0)
 		end
-		Chunk()
+
+		local Finished, RunError = false, nil
+		task.spawn(function()
+			local Ok, Error = pcall(Chunk)
+			Finished = true
+			if not Ok then
+				RunError = Error
+			end
+		end)
+		local Deadline = os.clock() + StartupGrace
+		while not Finished and os.clock() < Deadline do
+			task.wait()
+		end
+		if RunError then
+			error(RunError, 0)
+		end
 	end
 	if self.Config.OnLoad then
 		self.Config.OnLoad(Data)
@@ -2491,6 +2515,8 @@ function Loader:_BuildKeyPage()
 		FontFace = Fonts.Bold,
 		TextColor3 = Grey(220),
 	})
+
+	self:_BuildUnloadButton(Page, Vector2.new(1, 0), UDim2.new(1, -18, 0, 18))
 
 	self:_Connect(Input.Focused, function()
 		Tween(BoxStroke, Tweens.Fast, { Color = Grey(70) })
@@ -2951,7 +2977,7 @@ function Loader:Notify(Options)
 end
 
 function Loader:Show()
-	if self.Destroyed or self.Visible then
+	if self.Destroyed or self.Visible or self.Unloading then
 		return
 	end
 	self.Visible = true
@@ -2994,6 +3020,53 @@ function Loader:Hide()
 		if State == Enum.PlaybackState.Completed and not self.Visible and not self.Destroyed then
 			self.Gui.Enabled = false
 		end
+	end)
+end
+
+function Loader:_BuildUnloadButton(Parent, AnchorPoint, Position)
+	local Button = Create("TextButton", {
+		Name = "Unload",
+		Parent = Parent,
+		AnchorPoint = AnchorPoint,
+		Position = Position,
+		Size = UDim2.fromOffset(78, 26),
+		BackgroundColor3 = Theme.Inset,
+		AutoButtonColor = false,
+		Text = "Unload",
+		TextSize = 10,
+		FontFace = Fonts.Bold,
+		TextColor3 = Grey(200),
+		ZIndex = 3,
+	}, { Corner(5) })
+	local ButtonStroke = Stroke(Grey(40))
+	ButtonStroke.Parent = Button
+
+	self:_Connect(Button.MouseEnter, function()
+		Tween(Button, Tweens.Fast, { TextColor3 = Theme.White, BackgroundColor3 = Grey(20) })
+		Tween(ButtonStroke, Tweens.Fast, { Color = Grey(70) })
+	end)
+	self:_Connect(Button.MouseLeave, function()
+		Tween(Button, Tweens.Fast, { TextColor3 = Grey(200), BackgroundColor3 = Theme.Inset })
+		Tween(ButtonStroke, Tweens.Fast, { Color = Grey(40) })
+	end)
+	self:_Connect(Button.Activated, function()
+		self:Unload()
+	end)
+	return Button
+end
+
+function Loader:Unload()
+	if self.Destroyed or self.Unloading then
+		return
+	end
+	self.Unloading = true
+	if not self.Visible then
+		self:Destroy()
+		return
+	end
+	self:Hide()
+	task.delay(Tweens.Close.Time + 0.05, function()
+		self:Destroy()
 	end)
 end
 
