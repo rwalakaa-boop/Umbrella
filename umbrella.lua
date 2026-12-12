@@ -884,27 +884,82 @@ function Library:_Info(Multiplier, Style, Direction)
 	return MotionInfo(Multiplier, Style, Direction)
 end
 
+function Library:_Flatten(Canvas, Flat)
+	self.Twins = self.Twins or setmetatable({}, { __mode = "k" })
+	local Twin = self.Twins[Canvas]
+	if not Twin then
+		if not Flat then
+			return
+		end
+		Twin = Create("Frame", {
+			Name = "Static",
+			Parent = Canvas.Parent,
+			AnchorPoint = Canvas.AnchorPoint,
+			Position = Canvas.Position,
+			Size = Canvas.Size,
+			ZIndex = Canvas.ZIndex,
+			LayoutOrder = Canvas.LayoutOrder,
+			BackgroundColor3 = Canvas.BackgroundColor3,
+			BackgroundTransparency = Canvas.BackgroundTransparency,
+			BorderSizePixel = 0,
+			Visible = false,
+		})
+		local Corner = Canvas:FindFirstChildOfClass("UICorner")
+		if Corner then
+			Corner:Clone().Parent = Twin
+			Twin.ClipsDescendants = true
+		end
+		Canvas:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+			Twin.BackgroundColor3 = Canvas.BackgroundColor3
+		end)
+		self.Twins[Canvas] = Twin
+	end
+	if Twin.Visible == Flat then
+		return
+	end
+	local From, To = Flat and Canvas or Twin, Flat and Twin or Canvas
+	for _, Child in ipairs(From:GetChildren()) do
+		if not Child:IsA("UICorner") then
+			Child.Parent = To
+		end
+	end
+	if not Flat then
+		Canvas.GroupTransparency = 0
+	end
+	Canvas.Visible = not Flat
+	Twin.Visible = Flat
+end
+
 function Library:_Present(Root, Canvas, Glow, GlowTransparency, Visible)
 	local Token = {}
 	self.Presented[Root] = Token
 	local Info = self:_Info(Visible and 1.2 or 0.9, nil, Visible and "Out" or "In")
 	if Visible then
 		if not Root.Visible then
+			self:_Flatten(Canvas, false)
 			Canvas.GroupTransparency = 1
 			if Glow then
 				Glow.ImageTransparency = 1
 			end
 			Root.Visible = true
+		elseif self.Twins and self.Twins[Canvas] and self.Twins[Canvas].Visible then
+			return
 		end
 		Tween(Canvas, Info, { GroupTransparency = 0 })
 		if Glow then
 			Tween(Glow, Info, { ImageTransparency = GlowTransparency })
 		end
+		task.delay(Info.Time, function()
+			if self.Presented[Root] == Token and not self.Destroyed then
+				self:_Flatten(Canvas, true)
+			end
+		end)
 		return
 	end
 	if not Root.Visible then
 		return
 	end
+	self:_Flatten(Canvas, false)
 	Tween(Canvas, Info, { GroupTransparency = 1 })
 	if Glow then
 		Tween(Glow, Info, { ImageTransparency = 1 })
@@ -1649,14 +1704,19 @@ end
 function Library:_Reveal(Instant)
 	local Canvas, Border, Body = self.Canvas, self.BorderStroke, self.Body
 	local Style = self.Anim.Style
+	self.RevealToken = {}
+	local Token = self.RevealToken
 	if Instant or not self.Anim.Enabled then
+		self:_Flatten(Canvas, false)
 		Canvas.GroupTransparency = 0
 		Border.Transparency = 0
 		self.WindowShadow.ImageTransparency = 0.1
 		self.PopScale.Scale = 1
 		Body.Position = UDim2.new()
+		self:_Flatten(Canvas, true)
 		return
 	end
+	self:_Flatten(Canvas, false)
 	Canvas.GroupTransparency = 1
 	Border.Transparency = 1
 	self.WindowShadow.ImageTransparency = 1
@@ -1668,6 +1728,11 @@ function Library:_Reveal(Instant)
 	Tween(self.WindowShadow, Info, { ImageTransparency = 0.1 })
 	Tween(self.PopScale, Info, { Scale = 1 })
 	Tween(Body, Info, { Position = UDim2.new() })
+	task.delay(Info.Time, function()
+		if self.RevealToken == Token and self.Visible and not self.Destroyed then
+			self:_Flatten(Canvas, true)
+		end
+	end)
 end
 
 function Library:Show()
@@ -1694,10 +1759,12 @@ function Library:Hide()
 	self.Outline:Cancel()
 	self:_HideTooltip()
 	self:_UpdateBlur()
+	self.RevealToken = nil
 	if not self.Anim.Enabled then
 		self.Window.Visible = false
 		return
 	end
+	self:_Flatten(self.Canvas, false)
 	local Style = self.Anim.Style
 	local Info = self:_Info(1, nil, "In")
 	Tween(self.Canvas, Info, { GroupTransparency = 1 })
@@ -1730,8 +1797,20 @@ function Library:_UpdateBlur()
 	if Wanted and not self.Blur then
 		self.Blur = self.Maid:Give(Create("BlurEffect", { Size = 0, Parent = Lighting }))
 	end
-	if self.Blur then
-		Tween(self.Blur, self:_Info(1.2), { Size = Wanted and 14 or 0 })
+	local Blur = self.Blur
+	if Blur then
+		local Info = self:_Info(1.2)
+		if Wanted then
+			Blur.Enabled = true
+		end
+		Tween(Blur, Info, { Size = Wanted and 14 or 0 })
+		if not Wanted then
+			task.delay(Info.Time, function()
+				if self.Blur == Blur and not (self.Visible and self.Settings.Blur) then
+					Blur.Enabled = false
+				end
+			end)
+		end
 	end
 end
 
@@ -3867,6 +3946,11 @@ function Library:Notify(Options)
 	Glow.ImageTransparency = 1
 	Tween(Canvas, self:_Info(1.2), { GroupTransparency = 0 })
 	Tween(Glow, self:_Info(1.2), { ImageTransparency = 0.3 })
+	task.delay(self:_Info(1.2).Time, function()
+		if not Toast.Gone and Root.Parent then
+			self:_Flatten(Canvas, true)
+		end
+	end)
 
 	table.insert(self.Toasts, Toast)
 	while #self.Toasts > 5 do
@@ -3894,6 +3978,7 @@ function Library:Notify(Options)
 		end
 		Owner:_LayoutToasts()
 		local Info = Owner:_Info(1, "Quint", "In")
+		Owner:_Flatten(Canvas, false)
 		Tween(Canvas, Info, { GroupTransparency = 1 })
 		Tween(Glow, Info, { ImageTransparency = 1 })
 		task.delay(Info.Time, function()
@@ -4346,6 +4431,9 @@ function Library:AddTargetHUD(Options)
 		self:_MakeMovable(Root)
 	end
 	self.Maid:Give(Root)
+	if Root.Visible then
+		self:_Flatten(Hud.Canvas, true)
+	end
 	return Hud
 end
 
