@@ -1498,7 +1498,7 @@ function Library:_Filter(Query)
 	local Shown = {}
 	for _, Element in ipairs(self.Elements) do
 		local SectionObject = Element.Section
-		if SectionObject and SectionObject.Tab and SectionObject.Tab.Name == Current and Element.Frame then
+		if SectionObject and SectionObject.Tab and SectionObject.Tab.Name == Current and Element.Frame and not Element.Inline then
 			local Match = Query == "" or (Element.Name and string.find(string.lower(Element.Name), Query, 1, true) ~= nil)
 			Element.Frame.Visible = Match and not Element.Hidden
 			if Match then
@@ -1512,7 +1512,7 @@ function Library:_Filter(Query)
 			local TitleMatch = Query ~= "" and string.find(string.lower(SectionObject.Title), Query, 1, true) ~= nil
 			if TitleMatch then
 				for _, Element in ipairs(SectionObject.Elements) do
-					if Element.Frame then
+					if Element.Frame and not Element.Inline then
 						Element.Frame.Visible = not Element.Hidden
 					end
 				end
@@ -2123,6 +2123,42 @@ function Container:AddToggle(Options)
 		Library:_Click()
 		Element:Set(not Element.Value)
 	end)
+
+	local Addons
+	local function Addon()
+		if not Addons then
+			Addons = Create("Frame", {
+				Name = "Addons",
+				Parent = Frame,
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -23, 0.5, 0),
+				Size = UDim2.fromOffset(0, 18),
+				AutomaticSize = Enum.AutomaticSize.X,
+				BackgroundTransparency = 1,
+			}, { List(Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Right, Enum.VerticalAlignment.Center) })
+			Library:_Connect(Addons:GetPropertyChangedSignal("AbsoluteSize"), function()
+				Label.Size = UDim2.new(1, -(46 + Addons.AbsoluteSize.X / ScaleOf(Addons)), 1, 0)
+			end)
+		end
+		return setmetatable({ Library = Library, Section = Element.Section, Order = 0, Items = Addons }, { __index = Container })
+	end
+	function Element:AddKeybind(KeyOptions)
+		KeyOptions = KeyOptions or {}
+		KeyOptions.Inline = true
+		KeyOptions.Name = KeyOptions.Name or Name
+		if KeyOptions.Toggle == nil then
+			KeyOptions.Toggle = Element
+		elseif KeyOptions.Toggle == false then
+			KeyOptions.Toggle = nil
+		end
+		return Addon():AddKeybind(KeyOptions)
+	end
+	function Element:AddColorPicker(ColorOptions)
+		ColorOptions = ColorOptions or {}
+		ColorOptions.Inline = true
+		ColorOptions.Name = ColorOptions.Name or (Name .. " color")
+		return Addon():AddColorPicker(ColorOptions)
+	end
 
 	return self:_Add(Element, Options)
 end
@@ -3260,17 +3296,21 @@ function Container:AddColorPicker(Options)
 	local Library = self.Library
 	local Name = Options.Name or "Color"
 
-	local Frame = Button({ Name = Name, Parent = self.Items, Size = UDim2.new(1, 0, 0, 28) })
-	self:_Label(Frame, Name, -100)
-	local Hex = Text({
-		Name = "Hex",
-		Parent = Frame,
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -36, 0.5, 0),
-		Size = UDim2.fromOffset(60, 14),
-		TextSize = 10,
-		TextXAlignment = Enum.TextXAlignment.Right,
-	})
+	local Inline = Options.Inline == true
+	local Frame = Button({ Name = Name, Parent = self.Items, Size = Inline and UDim2.fromOffset(28, 18) or UDim2.new(1, 0, 0, 28) })
+	local Hex
+	if not Inline then
+		self:_Label(Frame, Name, -100)
+		Hex = Text({
+			Name = "Hex",
+			Parent = Frame,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -36, 0.5, 0),
+			Size = UDim2.fromOffset(60, 14),
+			TextSize = 10,
+			TextXAlignment = Enum.TextXAlignment.Right,
+		})
+	end
 	local Swatch = Create("Frame", {
 		Name = "Swatch",
 		Parent = Frame,
@@ -3281,12 +3321,14 @@ function Container:AddColorPicker(Options)
 	local SwatchStroke = Stroke()
 	SwatchStroke.Parent = Swatch
 
-	local Element = { Frame = Frame, Name = Name, Value = Options.Default or Grey(255), Type = "ColorPicker" }
+	local Element = { Frame = Frame, Name = Name, Value = Options.Default or Grey(255), Type = "ColorPicker", Inline = Inline }
 
 	local function Paint()
 		local Theme = Library.Theme
-		Hex.Text = ToHex(Element.Value)
-		Hex.TextColor3 = Faint(Theme, 0.55)
+		if Hex then
+			Hex.Text = ToHex(Element.Value)
+			Hex.TextColor3 = Faint(Theme, 0.55)
+		end
 		Swatch.BackgroundColor3 = Element.Value
 		SwatchStroke.Color = Lift(Theme.Outline, 24)
 	end
@@ -3343,13 +3385,22 @@ function Container:AddKeybind(Options)
 	local Library = self.Library
 	local Name = Options.Name or "Keybind"
 
-	local Frame = Create("Frame", { Name = Name, Parent = self.Items, Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1 })
-	self:_Label(Frame, Name, -80)
+	local Inline = Options.Inline == true
+	local Frame = Create("Frame", {
+		Name = Name,
+		Parent = self.Items,
+		Size = Inline and UDim2.fromOffset(0, 18) or UDim2.new(1, 0, 0, 28),
+		AutomaticSize = Inline and Enum.AutomaticSize.X or Enum.AutomaticSize.None,
+		BackgroundTransparency = 1,
+	})
+	if not Inline then
+		self:_Label(Frame, Name, -80)
+	end
 	local Key, KeyStroke = self:_Inline(Frame, {
 		Class = "TextButton",
 		Name = "Key",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, 0, 0.5, 0),
+		AnchorPoint = Inline and Vector2.new(0, 0.5) or Vector2.new(1, 0.5),
+		Position = Inline and UDim2.fromScale(0, 0.5) or UDim2.new(1, 0, 0.5, 0),
 		Size = UDim2.fromOffset(0, 18),
 		AutomaticSize = Enum.AutomaticSize.X,
 		AutoButtonColor = false,
@@ -3364,6 +3415,7 @@ function Container:AddKeybind(Options)
 		Frame = Frame,
 		Name = Name,
 		Type = "Keybind",
+		Inline = Inline,
 		Value = { Key = Options.Default, Mode = Options.Mode or "Toggle" },
 		Active = (Options.Mode == "Always"),
 		NoList = Options.NoList == true,
@@ -4066,9 +4118,9 @@ function Library:_RefreshKeybinds()
 				Name = "Mode",
 				Parent = Row,
 				AnchorPoint = Vector2.new(1, 0),
-				Position = UDim2.new(1, -44, 0, 0),
-				Size = UDim2.fromOffset(50, 18),
-				Text = string.lower(Bind.Value.Mode),
+				Position = UDim2.fromScale(1, 0),
+				Size = UDim2.fromOffset(44, 18),
+				Text = Bind.Value.Mode,
 				TextSize = 10,
 				TextColor3 = Faint(Theme, 0.55),
 				TextXAlignment = Enum.TextXAlignment.Right,
@@ -4077,7 +4129,7 @@ function Library:_RefreshKeybinds()
 				Name = "Key",
 				Parent = Row,
 				AnchorPoint = Vector2.new(1, 0),
-				Position = UDim2.fromScale(1, 0),
+				Position = UDim2.new(1, -50, 0, 0),
 				Size = UDim2.fromOffset(40, 18),
 				Text = KeyName(Bind.Value.Key),
 				TextSize = 10,
