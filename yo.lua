@@ -3901,14 +3901,34 @@ function Library:Notify(Options)
 		return nil
 	end
 	local Duration = Options.Duration or 5
-	self:_Play("Notify")
-	local BodyHeight = math.max(TextHeight(Options.Text or "", 10, 260), 12)
+	if Options.Sound ~= false then
+		self:_Play("Notify")
+	end
+	local BodyHeight = math.max(TextHeight(((Options.Text or ""):gsub("<[^>]+>", "")), 10, 260), 12)
 	local Height = 41 + BodyHeight + 17
 
 	local Root, Canvas, Surface, Glow = self:_Card(self.NotifyHolder, 284, "Notification", 1)
 	Root.Size = UDim2.fromOffset(284, Height)
 	Create("UIScale", { Parent = Root, Scale = self.Settings.Scale })
-	self:_Header(Surface, Options.Title or self.Config.Title)
+	local TitleLabel = self:_Header(Surface, Options.Title or self.Config.Title)
+	if Options.Icon then
+		local IconImage = self:_Icon(Options.Icon)
+		if IconImage ~= "" then
+			TitleLabel.Position = UDim2.fromOffset(31, 10)
+			TitleLabel.Size = UDim2.new(1, -80, 0, 16)
+			Create("ImageLabel", {
+				Name = "Icon",
+				Parent = Surface,
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.fromOffset(12, 18),
+				Size = UDim2.fromOffset(14, 14),
+				BackgroundTransparency = 1,
+				Image = IconImage,
+				ImageColor3 = Options.IconColor or Emphasis(self.Theme),
+				ScaleType = Enum.ScaleType.Fit,
+			})
+		end
+	end
 	local Time = Text({
 		Name = "Time",
 		Parent = Surface,
@@ -4025,6 +4045,268 @@ function Library:Notify(Options)
 		end
 	end)
 	return Toast
+end
+
+function Library:_Icon(Icon)
+	if type(Icon) == "number" then
+		return "rbxassetid://" .. Icon
+	end
+	if type(Icon) == "string" and Icon ~= "" then
+		if Icon:match("^%d+$") then
+			return "rbxassetid://" .. Icon
+		end
+		return Icon
+	end
+	return ""
+end
+local function PlayerLabel(Target)
+	if typeof(Target) == "Instance" and Target:IsA("Player") then
+		if Target.DisplayName ~= Target.Name then
+			return "<b>" .. Target.DisplayName .. "</b> " .. Dim("@" .. Target.Name, "#7A7A7A")
+		end
+		return "<b>" .. Target.Name .. "</b>"
+	end
+	return "<b>" .. tostring(Target or "Unknown") .. "</b>"
+end
+
+local function Number(Value)
+	Value = tonumber(Value) or 0
+	if Value == math.floor(Value) then
+		return tostring(Value)
+	end
+	return string.format("%.1f", Value)
+end
+
+function Library:_BuildFeed()
+	local Holder = Create("Frame", {
+		Name = "HitFeed",
+		Parent = self.Gui,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 72),
+		Size = UDim2.fromOffset(600, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		ZIndex = 30,
+	}, { List(nil, 4, Enum.HorizontalAlignment.Center) })
+	Create("UIScale", { Parent = Holder, Scale = self.Settings.Scale })
+	self.Feed = { Holder = Holder, Entries = {}, Order = 0 }
+	return self.Feed
+end
+
+function Library:NotifyDamage(Options)
+	Options = Options or {}
+	if self.Destroyed or self.NotificationsEnabled == false then
+		return nil
+	end
+	local Feed = self.Feed or self:_BuildFeed()
+	local Holder = Feed.Holder
+	local Theme = self.Theme
+	if Options.Sound == true then
+		self:_Play("Notify")
+	end
+
+	local function Describe(Who, Fallback, Color)
+		local IsPlayer = typeof(Who) == "Instance" and Who:IsA("Player")
+		local Name = IsPlayer and Who.Name or tostring(Who or "Unknown")
+		if not Color and IsPlayer and Who.Team then
+			Color = Who.TeamColor.Color
+		end
+		return Name, Color or Fallback
+	end
+	local AttackerName, AttackerColor = Describe(Options.Attacker or LocalPlayer, Theme.Font, Options.AttackerColor)
+	local TargetName, TargetColor = Describe(Options.Target, Theme.Font, Options.TargetColor)
+
+	Feed.Order += 1
+	local Root = Create("Frame", {
+		Name = "Hit",
+		Parent = Feed.Holder,
+		LayoutOrder = Feed.Order,
+		Size = UDim2.fromOffset(0, 26),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundTransparency = 1,
+	})
+	local Canvas = Create("CanvasGroup", {
+		Name = "Canvas",
+		Parent = Root,
+		Size = UDim2.new(0, 0, 1, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundColor3 = Theme.Background,
+		BackgroundTransparency = 0.12,
+		BorderSizePixel = 0,
+		GroupTransparency = 1,
+	}, { Corner(4), Padding(0, 0, 10, 10), List(Enum.FillDirection.Horizontal, 8, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center) })
+	local Border = Stroke(Lift(Theme.Outline, 6))
+	Border.Parent = Canvas
+
+	local function Label(Text, Color, Font, Order)
+		return Text and Create("TextLabel", {
+			Name = "Label",
+			Parent = Canvas,
+			LayoutOrder = Order,
+			Size = UDim2.fromOffset(0, 26),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BackgroundTransparency = 1,
+			Text = Text,
+			TextSize = 12,
+			FontFace = Font,
+			TextColor3 = Color,
+		})
+	end
+	Label(AttackerName, AttackerColor, Fonts.Bold, 1)
+	local IconImage = self:_Icon(Options.Icon)
+	if IconImage ~= "" then
+		Create("ImageLabel", {
+			Name = "Icon",
+			Parent = Canvas,
+			LayoutOrder = 2,
+			Size = UDim2.fromOffset(Options.IconWidth or 18, 16),
+			BackgroundTransparency = 1,
+			Image = IconImage,
+			ImageColor3 = Options.IconColor or Emphasis(Theme),
+			ScaleType = Enum.ScaleType.Fit,
+		})
+	end
+	local Middle = Options.Damage and (Number(Options.Damage) .. " dmg") or (Options.Killed and IconImage == "" and "killed") or nil
+	Label(Middle, Options.Killed and Emphasis(Theme) or Faint(Theme, 0.2), Options.Killed and Fonts.Bold or Fonts.Medium, 3)
+	Label(TargetName, TargetColor, Fonts.Bold, 4)
+
+	local Entry = { Root = Root }
+	table.insert(Feed.Entries, Entry)
+	local function Remove(Item)
+		if Item.Gone then
+			return
+		end
+		Item.Gone = true
+		local Index = table.find(Feed.Entries, Item)
+		if Index then
+			table.remove(Feed.Entries, Index)
+		end
+		local Info = self:_Info(1, "Quint", "In")
+		self:_Flatten(Item.Canvas, false)
+		Tween(Item.Canvas, Info, { GroupTransparency = 1 })
+		task.delay(Info.Time, function()
+			Item.Root:Destroy()
+		end)
+	end
+	Entry.Canvas = Canvas
+	while #Feed.Entries > (Options.Max or 6) do
+		Remove(Feed.Entries[1])
+	end
+
+	Canvas.Position = UDim2.fromOffset(24, 0)
+	local Info = self:_Info(1.2, "Quint", "Out")
+	Tween(Canvas, Info, { GroupTransparency = 0, Position = UDim2.new() })
+	task.delay(Info.Time, function()
+		if not Entry.Gone and Root.Parent then
+			local Width = Canvas.AbsoluteSize.X / math.max(Holder.AbsoluteSize.X / 600, 0.01)
+			Canvas.AutomaticSize = Enum.AutomaticSize.None
+			Canvas.Size = UDim2.new(0, math.ceil(Width), 1, 0)
+			Root.AutomaticSize = Enum.AutomaticSize.None
+			Root.Size = UDim2.fromOffset(math.ceil(Width), 26)
+			self:_Flatten(Canvas, true)
+		end
+	end)
+	task.delay(Options.Duration or 4, function()
+		if not self.Destroyed then
+			Remove(Entry)
+		end
+	end)
+	return Entry
+end
+function Library:NotifyMod(Options)
+	Options = Options or {}
+	local Left = Options.Left == true
+	local Lines = { PlayerLabel(Options.Player) .. (Left and " left your server" or (Options.Existing and " is in your server" or " joined your server")) }
+	if Options.Role then
+		Lines[2] = Dim(tostring(Options.Role), "#7A7A7A")
+	end
+	return self:Notify({
+		Title = Options.Title or (Left and "Moderator left" or "Moderator detected"),
+		Text = table.concat(Lines, "\n"),
+		Icon = Options.Icon,
+		IconColor = Options.Color,
+		Duration = Options.Duration or (Left and 5 or 10),
+		Sound = Options.Sound,
+	})
+end
+
+function Library:WatchMods(Options)
+	Options = Options or {}
+	local Watch = { Mods = {}, Connections = {} }
+	local UserIds = {}
+	for _, Id in ipairs(Options.UserIds or {}) do
+		UserIds[tonumber(Id) or Id] = true
+	end
+	local Groups = Options.Groups or (Options.GroupId and { { GroupId = Options.GroupId, MinRank = Options.MinRank } }) or {}
+	local Notify = Options.Notify ~= false
+
+	local function Check(Player, Existing)
+		if Player == LocalPlayer then
+			return
+		end
+		task.spawn(function()
+			local Role
+			if UserIds[Player.UserId] then
+				Role = Options.Role or "Staff"
+			end
+			for _, Group in ipairs(Groups) do
+				if Role then
+					break
+				end
+				local Ok, Rank = pcall(Player.GetRankInGroup, Player, Group.GroupId)
+				if Ok and Rank >= (Group.MinRank or 1) then
+					local Named, Name = pcall(Player.GetRoleInGroup, Player, Group.GroupId)
+					Role = Named and Name or ("Rank " .. Rank)
+				end
+			end
+			if not Role or Watch.Stopped or self.Destroyed or not Player.Parent then
+				return
+			end
+			Watch.Mods[Player] = Role
+			if Notify then
+				self:NotifyMod({ Player = Player, Role = Role, Existing = Existing })
+			end
+			if Options.OnJoin then
+				task.spawn(Options.OnJoin, Player, Role, Existing == true)
+			end
+		end)
+	end
+
+	Watch.Connections[1] = self:_Connect(Players.PlayerAdded, Check)
+	Watch.Connections[2] = self:_Connect(Players.PlayerRemoving, function(Player)
+		local Role = Watch.Mods[Player]
+		if not Role then
+			return
+		end
+		Watch.Mods[Player] = nil
+		if Notify and Options.NotifyLeave ~= false then
+			self:NotifyMod({ Player = Player, Role = Role, Left = true })
+		end
+		if Options.OnLeave then
+			task.spawn(Options.OnLeave, Player, Role)
+		end
+	end)
+	if Options.CheckExisting ~= false then
+		for _, Player in ipairs(Players:GetPlayers()) do
+			Check(Player, true)
+		end
+	end
+
+	function Watch:Stop()
+		self.Stopped = true
+		for _, Connection in ipairs(self.Connections) do
+			Connection:Disconnect()
+		end
+		table.clear(self.Mods)
+	end
+	function Watch:GetMods()
+		local List = {}
+		for Player, Role in pairs(self.Mods) do
+			List[#List + 1] = { Player = Player, Role = Role }
+		end
+		return List
+	end
+	return Watch
 end
 
 function Library:_BuildWatermark()
