@@ -2990,8 +2990,28 @@ function Container:AddDropdown(Options)
 	end
 	Library:_Painter(PaintBox)
 
-	local Popup, Holder
+	local Popup, Holder, SearchInput, SearchFrame, Empty
 	local Rows = {}
+	local Searchable = Options.Search == true or (Options.Search == nil and #Values > 10)
+	local Query = ""
+
+	local function Filter()
+		local Needle = Query:lower()
+		local Shown = 0
+		for _, Row in ipairs(Rows) do
+			local Match = Needle == "" or tostring(Row.Value):lower():find(Needle, 1, true) ~= nil
+			Row.Button.Visible = Match
+			if Match then
+				Shown += 1
+			end
+		end
+		if Empty then
+			Empty.Visible = Shown == 0
+		end
+		if Holder then
+			Holder.CanvasPosition = Vector2.zero
+		end
+	end
 
 	local function IsSelected(Value)
 		if Multi then
@@ -3068,15 +3088,69 @@ function Container:AddDropdown(Options)
 				Choose(Value)
 			end)
 		end
+		Filter()
 	end
 
 	local function Open()
 		if not Popup then
 			Popup = Library:_CreatePopup("DropdownList")
+			if Searchable then
+				SearchFrame = Create("Frame", {
+					Name = "Search",
+					Parent = Popup.Surface,
+					Position = UDim2.fromOffset(4, 4),
+					Size = UDim2.new(1, -8, 0, 24),
+					ZIndex = 22,
+				}, { Corner(3) })
+				local SearchStroke = Stroke()
+				SearchStroke.Parent = SearchFrame
+				local Icon = Create("ImageLabel", {
+					Name = "Icon",
+					Parent = SearchFrame,
+					AnchorPoint = Vector2.new(0, 0.5),
+					Position = UDim2.new(0, 8, 0.5, 0),
+					Size = UDim2.fromOffset(10, 10),
+					BackgroundTransparency = 1,
+					Image = Assets.Search,
+					ScaleType = Enum.ScaleType.Fit,
+					ZIndex = 23,
+				})
+				SearchInput = Text({
+					Class = "TextBox",
+					Name = "Input",
+					Parent = SearchFrame,
+					Position = UDim2.fromOffset(24, 0),
+					Size = UDim2.new(1, -30, 1, 0),
+					PlaceholderText = Options.SearchPlaceholder or "Search...",
+					ClearTextOnFocus = false,
+					ClipsDescendants = true,
+					ZIndex = 23,
+				})
+				Empty = Text({
+					Name = "Empty",
+					Parent = Popup.Surface,
+					Position = UDim2.fromOffset(0, 32),
+					Size = UDim2.new(1, 0, 0, 24),
+					Text = "No results",
+					TextXAlignment = Enum.TextXAlignment.Center,
+					Visible = false,
+					ZIndex = 22,
+				})
+				Library:_Skin(SearchFrame, { BackgroundColor3 = "Inline" })
+				Library:_Skin(SearchStroke, { Color = "Outline" })
+				Library:_Skin(Icon, { ImageColor3 = "Subtext" })
+				Library:_Skin(SearchInput, { TextColor3 = "Font", PlaceholderColor3 = "Subtext" })
+				Library:_Skin(Empty, { TextColor3 = "Subtext" })
+				SearchInput:GetPropertyChangedSignal("Text"):Connect(function()
+					Query = SearchInput.Text
+					Filter()
+				end)
+			end
 			Holder = Create("ScrollingFrame", {
 				Name = "Options",
 				Parent = Popup.Surface,
-				Size = UDim2.fromScale(1, 1),
+				Position = UDim2.fromOffset(0, Searchable and 30 or 0),
+				Size = UDim2.new(1, 0, 1, Searchable and -30 or 0),
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				ScrollBarThickness = 2,
@@ -3092,7 +3166,17 @@ function Container:AddDropdown(Options)
 			PaintRow(Row, false)
 		end
 		local Visible = math.min(#Values, Options.MaxVisible or 7)
-		local Height = math.max(Visible, 1) * 26 + 4
+		local Height = math.max(Visible, 1) * 26 + 4 + (Searchable and 30 or 0)
+		if SearchInput then
+			SearchInput.Text = ""
+			Query = ""
+			Filter()
+			task.defer(function()
+				if Popup.IsOpen() then
+					SearchInput:CaptureFocus()
+				end
+			end)
+		end
 		local Width = Box.AbsoluteSize.X / math.max(Library.PopupScale.Scale, 0.01)
 		Popup.Open(Box, Width, Height, function()
 			Tween(Chevron, Fast, { Rotation = 0 })
