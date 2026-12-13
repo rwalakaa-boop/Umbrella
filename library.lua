@@ -4675,6 +4675,319 @@ end
 local TargetHUD = {}
 TargetHUD.__index = TargetHUD
 
+local SessionPanel = {}
+SessionPanel.__index = SessionPanel
+
+local function Clock(Seconds)
+	Seconds = math.max(math.floor(Seconds), 0)
+	local Hours = Seconds // 3600
+	local Minutes = (Seconds % 3600) // 60
+	if Hours > 0 then
+		return string.format("%dh %02dm", Hours, Minutes)
+	end
+	return string.format("%dm %02ds", Minutes, Seconds % 60)
+end
+
+local function Compact(Value)
+	if type(Value) ~= "number" then
+		return tostring(Value)
+	end
+	local Size = math.abs(Value)
+	if Size >= 1e9 then
+		return string.format("%.1fB", Value / 1e9)
+	elseif Size >= 1e6 then
+		return string.format("%.1fM", Value / 1e6)
+	elseif Size >= 1e4 then
+		return string.format("%.1fK", Value / 1e3)
+	elseif Value == math.floor(Value) then
+		return tostring(Value)
+	end
+	return string.format("%.1f", Value)
+end
+
+function Library:AddSession(Options)
+	Options = Options or {}
+	local Session = setmetatable({ Library = self, Stats = {}, Items = {}, Start = os.clock(), Paused = 0 }, SessionPanel)
+
+	local Root = Create("Frame", {
+		Name = "Session",
+		Parent = self.Gui,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = Options.Position or UDim2.new(0, 16, 0.5, 0),
+		Size = UDim2.fromOffset(Options.Width or 230, 0),
+		BackgroundTransparency = 1,
+		Visible = Options.Visible ~= false,
+		ZIndex = 5,
+	})
+	Session.Scale = Create("UIScale", { Parent = Root, Scale = Options.Scale or 1 })
+	local Glow = self:_Shadow(Root, 60, 0, 0.35, 0)
+	local Surface = Create("Frame", {
+		Name = "Surface",
+		Parent = Root,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Grey(255),
+	}, { Corner(5), Padding(9, 10, 12, 12), List(nil, 8) })
+	local Fill = Create("UIGradient", { Rotation = 90, Parent = Surface })
+	local Border = Stroke(Grey(255))
+	Border.Parent = Surface
+	local BorderGradient = Create("UIGradient", { Rotation = 90, Parent = Border })
+
+	local Header = Create("Frame", { Name = "Header", Parent = Surface, LayoutOrder = 10, Size = UDim2.new(1, 0, 0, 12), BackgroundTransparency = 1 })
+	local Title = Text({ Name = "Title", Parent = Header, Size = UDim2.fromScale(0.6, 1), Text = Options.Title or "SESSION", TextSize = 11, FontFace = Fonts.Bold })
+	local Timer = Text({
+		Name = "Time",
+		Parent = Header,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromScale(1, 0),
+		Size = UDim2.fromScale(0.4, 1),
+		TextSize = 10,
+		FontFace = Fonts.Bold,
+		TextXAlignment = Enum.TextXAlignment.Right,
+	})
+	local SubTitle = Text({ Name = "Game", Parent = Surface, LayoutOrder = 15, Size = UDim2.new(1, 0, 0, 12), TextSize = 10, TextTruncate = Enum.TextTruncate.AtEnd, Text = Options.Subtitle or "" })
+	SubTitle.Visible = (Options.Subtitle or "") ~= ""
+	local TopLine = Line({ Name = "Line", Parent = Surface, LayoutOrder = 20 })
+
+	local Grid = Create("Frame", { Name = "Stats", Parent = Surface, LayoutOrder = 30, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, {
+		Create("UIGridLayout", { CellSize = UDim2.new(0.5, -4, 0, 34), CellPadding = UDim2.fromOffset(8, 6), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	local ItemsLine = Line({ Name = "Line", Parent = Surface, LayoutOrder = 40 })
+	local ItemsHeader = Create("Frame", { Name = "ItemsHeader", Parent = Surface, LayoutOrder = 50, Size = UDim2.new(1, 0, 0, 12), BackgroundTransparency = 1 })
+	local ItemsTitle = Text({ Name = "Title", Parent = ItemsHeader, Size = UDim2.fromScale(0.6, 1), Text = Options.ItemsTitle or "ITEMS", TextSize = 9, FontFace = Fonts.Bold })
+	local ItemsCount = Text({ Name = "Count", Parent = ItemsHeader, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.fromScale(0.4, 1), TextSize = 9, FontFace = Fonts.Bold, TextXAlignment = Enum.TextXAlignment.Right })
+	local ItemList = Create("Frame", { Name = "Items", Parent = Surface, LayoutOrder = 60, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, { List(nil, 3) })
+
+	Session.Root = Root
+	Session.Ui = {
+		Timer = Timer, Grid = Grid, ItemList = ItemList, ItemsLine = ItemsLine, ItemsHeader = ItemsHeader, ItemsCount = ItemsCount, SubTitle = SubTitle,
+	}
+	Session.MaxItems = Options.MaxItems or 8
+
+	Session.Painter = self:_Painter(function()
+		local Theme = self.Theme
+		Fill.Color = Sequence(Lift(Theme.Main, 1), Theme.Main:Lerp(Theme.Background, 0.95))
+		BorderGradient.Color = Sequence(Lift(Theme.Outline, 4), Lift(Theme.Outline, -14))
+		Title.TextColor3 = Faint(Theme, 0.4)
+		Timer.TextColor3 = Theme.Font
+		SubTitle.TextColor3 = Faint(Theme, 0.25)
+		TopLine.BackgroundColor3 = Lift(Theme.Divider, -2)
+		ItemsLine.BackgroundColor3 = Lift(Theme.Divider, -2)
+		ItemsTitle.TextColor3 = Faint(Theme, 0.4)
+		ItemsCount.TextColor3 = Faint(Theme, 0.25)
+		for _, Stat in ipairs(Session.Stats) do
+			Stat.Label.TextColor3 = Faint(Theme, 0.3)
+			Stat.Value.TextColor3 = Stat.Color or Emphasis(Theme)
+		end
+		for _, Item in ipairs(Session.Items) do
+			Item.Name.TextColor3 = Theme.Font
+			Item.Count.TextColor3 = Faint(Theme, 0.2)
+		end
+	end)
+
+	for _, Stat in ipairs(Options.Stats or { { "Wins", 0 }, { "Losses", 0 } }) do
+		Session:AddStat(Stat[1] or Stat.Name, Stat[2] or Stat.Value or 0, Stat.Color)
+	end
+	if Options.WinRate ~= false and Session:_Find("Wins") and Session:_Find("Losses") then
+		Session:AddStat("Win rate", "0%")
+		Session.AutoRate = true
+		Session:_Rate()
+	end
+	for _, Item in ipairs(Options.Items or {}) do
+		Session:SetItem(Item[1] or Item.Name, Item[2] or Item.Count or 1)
+	end
+	Session:_LayoutItems()
+
+	self:_Fit(Root, Surface, 0)
+	if Options.Draggable ~= false then
+		self:_MakeMovable(Root)
+	end
+	self.Maid:Give(Root)
+
+	local function Tick()
+		Timer.Text = Clock(Session:GetTime())
+	end
+	Tick()
+	task.spawn(function()
+		while Root.Parent and not self.Destroyed do
+			task.wait(1)
+			if Root.Visible then
+				Tick()
+			end
+		end
+	end)
+	Glow.Visible = true
+	return Session
+end
+
+function SessionPanel:_Find(Name)
+	for _, Stat in ipairs(self.Stats) do
+		if Stat.Key == Name then
+			return Stat
+		end
+	end
+end
+
+function SessionPanel:_Rate()
+	if not self.AutoRate then
+		return
+	end
+	local Wins, Losses = self:_Find("Wins"), self:_Find("Losses")
+	local Total = (tonumber(Wins.Raw) or 0) + (tonumber(Losses.Raw) or 0)
+	local Rate = Total > 0 and math.floor((tonumber(Wins.Raw) or 0) / Total * 100 + 0.5) or 0
+	local Stat = self:_Find("Win rate")
+	Stat.Raw = Rate
+	Stat.Value.Text = Rate .. "%"
+end
+
+function SessionPanel:AddStat(Name, Value, Color)
+	local Existing = self:_Find(Name)
+	if Existing then
+		self:Set(Name, Value)
+		return Existing
+	end
+	local Cell = Create("Frame", { Name = Name, Parent = self.Ui.Grid, LayoutOrder = #self.Stats + 1, BackgroundTransparency = 1 })
+	local Label = Text({ Name = "Label", Parent = Cell, Size = UDim2.new(1, 0, 0, 12), Text = Name, TextSize = 10, TextTruncate = Enum.TextTruncate.AtEnd })
+	local ValueLabel = Text({ Name = "Value", Parent = Cell, Position = UDim2.fromOffset(0, 14), Size = UDim2.new(1, 0, 0, 18), Text = Compact(Value), TextSize = 15, FontFace = Fonts.Bold, TextTruncate = Enum.TextTruncate.AtEnd })
+	local Theme = self.Library.Theme
+	Label.TextColor3 = Faint(Theme, 0.3)
+	ValueLabel.TextColor3 = Color or Emphasis(Theme)
+	local Stat = { Key = Name, Raw = Value, Frame = Cell, Label = Label, Value = ValueLabel, Color = Color }
+	self.Stats[#self.Stats + 1] = Stat
+	return Stat
+end
+
+function SessionPanel:Set(Name, Value)
+	local Stat = self:_Find(Name) or self:AddStat(Name, Value)
+	Stat.Raw = Value
+	Stat.Value.Text = Compact(Value)
+	if Name == "Wins" or Name == "Losses" then
+		self:_Rate()
+	end
+	return self
+end
+
+function SessionPanel:Increment(Name, Amount)
+	local Stat = self:_Find(Name)
+	return self:Set(Name, (Stat and tonumber(Stat.Raw) or 0) + (Amount or 1))
+end
+
+function SessionPanel:Get(Name)
+	local Stat = self:_Find(Name)
+	return Stat and Stat.Raw
+end
+
+function SessionPanel:RemoveStat(Name)
+	for Index, Stat in ipairs(self.Stats) do
+		if Stat.Key == Name then
+			Stat.Frame:Destroy()
+			table.remove(self.Stats, Index)
+			return self
+		end
+	end
+	return self
+end
+
+function SessionPanel:SetItem(Name, Count)
+	Count = Count or 1
+	for Index, Item in ipairs(self.Items) do
+		if Item.Key == Name then
+			if Count <= 0 then
+				Item.Frame:Destroy()
+				table.remove(self.Items, Index)
+			else
+				Item.Raw = Count
+				Item.Count.Text = "x" .. Compact(Count)
+			end
+			self:_LayoutItems()
+			return self
+		end
+	end
+	if Count <= 0 then
+		return self
+	end
+	local Row = Create("Frame", { Name = Name, Parent = self.Ui.ItemList, LayoutOrder = #self.Items + 1, Size = UDim2.new(1, 0, 0, 14), BackgroundTransparency = 1 })
+	local NameLabel = Text({ Name = "Name", Parent = Row, Size = UDim2.new(1, -50, 1, 0), Text = Name, TextSize = 10, TextTruncate = Enum.TextTruncate.AtEnd })
+	local CountLabel = Text({ Name = "Count", Parent = Row, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0, 50, 1, 0), Text = "x" .. Compact(Count), TextSize = 10, FontFace = Fonts.Bold, TextXAlignment = Enum.TextXAlignment.Right })
+	local Theme = self.Library.Theme
+	NameLabel.TextColor3 = Theme.Font
+	CountLabel.TextColor3 = Faint(Theme, 0.2)
+	self.Items[#self.Items + 1] = { Key = Name, Raw = Count, Frame = Row, Name = NameLabel, Count = CountLabel }
+	self:_LayoutItems()
+	return self
+end
+
+function SessionPanel:AddItem(Name, Amount)
+	for _, Item in ipairs(self.Items) do
+		if Item.Key == Name then
+			return self:SetItem(Name, Item.Raw + (Amount or 1))
+		end
+	end
+	return self:SetItem(Name, Amount or 1)
+end
+
+function SessionPanel:RemoveItem(Name)
+	return self:SetItem(Name, 0)
+end
+
+function SessionPanel:_LayoutItems()
+	local Ui = self.Ui
+	local Has = #self.Items > 0
+	Ui.ItemsLine.Visible = Has
+	Ui.ItemsHeader.Visible = Has
+	Ui.ItemList.Visible = Has
+	local Total = 0
+	for Index, Item in ipairs(self.Items) do
+		Total += Item.Raw
+		Item.Frame.Visible = Index > #self.Items - self.MaxItems
+	end
+	Ui.ItemsCount.Text = tostring(Compact(Total))
+end
+
+function SessionPanel:GetTime()
+	return os.clock() - self.Start
+end
+
+function SessionPanel:SetSubtitle(Value)
+	self.Ui.SubTitle.Text = Value or ""
+	self.Ui.SubTitle.Visible = (Value or "") ~= ""
+	return self
+end
+
+function SessionPanel:Reset()
+	self.Start = os.clock()
+	for _, Stat in ipairs(self.Stats) do
+		if type(Stat.Raw) == "number" then
+			Stat.Raw = 0
+			Stat.Value.Text = "0"
+		end
+	end
+	self:_Rate()
+	for _, Item in ipairs(self.Items) do
+		Item.Frame:Destroy()
+	end
+	table.clear(self.Items)
+	self:_LayoutItems()
+	self.Ui.Timer.Text = Clock(0)
+	return self
+end
+
+function SessionPanel:SetVisible(Visible)
+	self.Root.Visible = Visible
+	return self
+end
+
+function SessionPanel:Toggle()
+	return self:SetVisible(not self.Root.Visible)
+end
+
+function SessionPanel:Destroy()
+	self.Root:Destroy()
+	local Index = table.find(self.Library.Painters, self.Painter)
+	if Index then
+		table.remove(self.Library.Painters, Index)
+	end
+end
 function Library:AddTargetHUD(Options)
 	Options = Options or {}
 	local Hud = setmetatable({ Library = self, Bars = {}, Stats = {}, Order = 0 }, TargetHUD)
